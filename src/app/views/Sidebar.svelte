@@ -13,6 +13,7 @@
   style="--sidebar-width: {app.sidebarWidth}px;"
 >
   <aside
+    id="main-menu"
     class="sidebar"
     class:collapsed={app.sidebarCollapsed}
     class:is-resizing={app.isResizingSidebar}

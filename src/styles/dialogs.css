@@ -7,8 +7,6 @@
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  backdrop-filter: blur(2px);
-  animation: fadeIn 0.15s ease-out;
 }
 
 .modal-dialog {
@@ -21,7 +19,6 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: slideUp 0.2s ease-out;
 }
 
 .modal-header {

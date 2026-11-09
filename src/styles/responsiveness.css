@@ -1,0 +1,7 @@
+/* Discrete controls should acknowledge input immediately, including controls
+   inside dialogs and component-scoped dropdowns. Keep progress indicators and
+   the sidebar's movement independent of hover and pressed feedback. */
+:root :is(button, [role='button'], [role='checkbox'], [role='option']),
+:root .contact-row {
+  transition: none;
+}

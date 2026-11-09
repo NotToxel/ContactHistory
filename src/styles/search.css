@@ -16,7 +16,6 @@
   overflow-x: hidden;
   z-index: 101;
   padding: 6px 0 10px 0;
-  -webkit-app-region: no-drag;
 }
 
 .search-result-item {
@@ -36,7 +35,6 @@
   cursor: pointer;
   user-select: none;
   transition: background-color 0.12s ease;
-  -webkit-app-region: no-drag;
 }
 
 .search-result-item:hover,

@@ -8,17 +8,13 @@
 
 /* Sidebar */
 .sidebar-slot {
-  --sidebar-duration: 240ms;
+  --sidebar-duration: 120ms;
   --sidebar-easing: cubic-bezier(0.2, 0, 0, 1);
   position: relative;
   width: min(var(--sidebar-width, 280px), 45vw);
   flex-shrink: 0;
-  /* Only the workspace boundary changes size; the panel's contents never reflow. */
-  transition: width var(--sidebar-duration) var(--sidebar-easing);
-}
-
-.sidebar-slot.is-resizing {
-  transition: none;
+  /* Resize the workspace once; only the panel's transform animates.
+     Animating this width relays out the contact table on every frame. */
 }
 
 .sidebar-slot.collapsed {

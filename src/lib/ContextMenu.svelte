@@ -217,9 +217,6 @@
       Roboto,
       sans-serif
     );
-    animation: contextMenuPopIn 0.12s cubic-bezier(0.16, 1, 0.3, 1);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
   }
 
   @keyframes contextMenuPopIn {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { tick } from 'svelte';
 
   export interface SelectOption {
     value: string | number;
@@ -61,7 +61,8 @@
         : `left: ${left}px; bottom: ${window.innerHeight - rect.top + gap}px; width: ${width}px; max-height: ${height}px;`;
   }
 
-  onMount(() => {
+  $effect(() => {
+    if (!open) return;
     window.addEventListener('scroll', positionMenu, true);
     return () => window.removeEventListener('scroll', positionMenu, true);
   });
@@ -400,7 +401,6 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    animation: popover-slide 0.15s ease-out;
   }
 
   @keyframes popover-slide {

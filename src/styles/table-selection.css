@@ -93,7 +93,6 @@
   min-width: 200px;
   z-index: 210;
   padding: 6px;
-  animation: fadeIn 0.12s ease-out;
 }
 
 .selection-dropdown-item {

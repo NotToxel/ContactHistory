@@ -34,10 +34,15 @@ export async function onTopbarMouseDown(
 ): Promise<void> {
   if (e.button !== 0) return;
   const target = e.target as HTMLElement;
-  if (target.closest('button, input, a, select, textarea, [data-no-drag]')) return;
+  if (
+    target.closest(
+      'button, input, a, select, textarea, [role="button"], [contenteditable], [data-no-drag], .topbar-search-container, .popover',
+    )
+  )
+    return;
   if (e.detail === 2) {
     await this.winToggleMaximize();
-  } else if (!target.closest('[data-tauri-drag-region]')) {
+  } else {
     try {
       await this.appWindow.startDragging();
     } catch (_) {}

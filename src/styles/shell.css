@@ -21,7 +21,6 @@
   position: relative;
   z-index: 100;
   gap: 16px;
-  -webkit-app-region: drag;
   user-select: none;
   max-width: 100%;
   box-sizing: border-box;
@@ -32,7 +31,6 @@
   height: 100%;
   display: flex;
   align-items: center;
-  -webkit-app-region: drag;
   cursor: default;
   min-width: 252px;
 }
@@ -43,16 +41,6 @@
   gap: 12px;
   min-width: auto;
   flex-shrink: 0;
-  -webkit-app-region: drag;
-}
-
-.topbar button,
-.topbar input,
-.topbar a,
-.topbar .window-controls,
-.topbar-search,
-.no-drag {
-  -webkit-app-region: no-drag;
 }
 
 .icon-btn {
@@ -69,7 +57,6 @@
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
-  -webkit-app-region: no-drag;
 }
 
 .icon-btn:hover {
@@ -129,7 +116,6 @@
   max-width: 580px;
   min-width: 240px;
   margin: 0 auto;
-  -webkit-app-region: no-drag;
 }
 
 .topbar-drag-spacer {
@@ -137,14 +123,12 @@
   min-width: 6px;
   height: 100%;
   cursor: default;
-  -webkit-app-region: drag;
 }
 
 .topbar-drag-spacer-sm {
   width: 8px;
   height: 100%;
   cursor: default;
-  -webkit-app-region: drag;
 }
 
 .topbar-search {

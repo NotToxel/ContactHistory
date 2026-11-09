@@ -238,7 +238,6 @@
   align-items: center;
   z-index: 110;
   flex-shrink: 0;
-  -webkit-app-region: no-drag;
 }
 
 .win-btn {

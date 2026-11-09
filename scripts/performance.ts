@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // Production UI benchmark. All archive commands use isolated synthetic data;
-// this never launches the desktop app or opens the user's archive.
+// Optional PERF_NATIVE=1 launches a separate desktop instance with temporary
+// archive and WebView2 directories. Neither mode opens the user's archive.
+const native = process.env.PERF_NATIVE === '1';
 const browser = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
@@ -21,16 +23,47 @@ const server = Bun.serve({
   },
 });
 const profile = mkdtempSync(join(tmpdir(), 'contact-history-perf-'));
+const portProbe = Bun.serve({ port: 0, fetch: () => new Response('') });
+const nativePort = portProbe.port;
+portProbe.stop();
+if (native) {
+  for (const name of ['capture-1', 'capture-2']) {
+    const seed = Bun.spawnSync(
+      [
+        join(process.cwd(), 'src-tauri/target/debug/contact-history.exe'),
+        'import-fixture',
+        join(process.cwd(), `tests/fixtures/${name}.json`),
+        'perf',
+        'performance@example.test',
+      ],
+      { env: { ...process.env, APPDATA: profile }, windowsHide: true },
+    );
+    if (seed.exitCode !== 0) throw Error(`Native fixture import failed: ${seed.stderr.toString()}`);
+  }
+}
 const proc = spawn(
-  browser,
-  [
-    '--headless=new',
-    '--remote-debugging-port=0',
-    `--user-data-dir=${profile}`,
-    '--window-size=1440,1000',
-    'about:blank',
-  ],
-  { windowsHide: true, stdio: 'ignore' },
+  native ? join(process.cwd(), 'src-tauri/target/debug/contact-history.exe') : browser,
+  native
+    ? []
+    : [
+        '--headless=new',
+        '--remote-debugging-port=0',
+        `--user-data-dir=${profile}`,
+        '--window-size=1440,1000',
+        'about:blank',
+      ],
+  {
+    windowsHide: true,
+    stdio: 'ignore',
+    env: native
+      ? {
+          ...process.env,
+          APPDATA: profile,
+          WEBVIEW2_USER_DATA_FOLDER: join(profile, 'webview'),
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${nativePort}`,
+        }
+      : process.env,
+  },
 );
 let ws: WebSocket | undefined;
 const pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void }>();
@@ -109,11 +142,28 @@ function fixture(count: number, revisions: number) {
 
 try {
   const portFile = join(profile, 'DevToolsActivePort');
-  for (let i = 0; !existsSync(portFile) && i < 100; i++) await Bun.sleep(100);
-  const port = (await Bun.file(portFile).text()).split('\n')[0];
-  const target = (await (
-    await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })
-  ).json()) as any;
+  let target: any;
+  if (native) {
+    for (let i = 0; i < 100; i++) {
+      try {
+        const targets = (await (
+          await fetch(`http://127.0.0.1:${nativePort}/json/list`)
+        ).json()) as any[];
+        target = targets.find(
+          (t) => t.type === 'page' && t.url.startsWith('http://localhost:1420'),
+        );
+        if (target) break;
+      } catch {}
+      await Bun.sleep(100);
+    }
+    if (!target) throw Error('Native WebView2 debugging target did not start');
+  } else {
+    for (let i = 0; !existsSync(portFile) && i < 100; i++) await Bun.sleep(100);
+    const port = (await Bun.file(portFile).text()).split('\n')[0];
+    target = (await (
+      await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })
+    ).json()) as any;
+  }
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws!.onopen = resolve;
@@ -128,8 +178,63 @@ try {
     }
   };
   await call('Page.enable');
+  if (native) await Bun.sleep(300);
   const results = [];
-  const sizes = (process.env.PERF_SIZES || '1000,10000,50000').split(',').map(Number);
+  if (native) {
+    for (let i = 0; i < 100; i++) {
+      if (await evaluate(`!!document.querySelector('.contact-row')`)) break;
+      await Bun.sleep(100);
+    }
+    if (!(await evaluate(`!!document.querySelector('.contact-row')`)))
+      throw Error('Native fixture did not load');
+    if (
+      await evaluate(
+        `getComputedStyle(document.querySelector('.topbar')).getPropertyValue('-webkit-app-region') === 'drag'`,
+      )
+    )
+      throw Error('Native titlebar still uses CSS drag regions');
+    const points = await evaluate(`(() => {
+      window.__nativeHover = {frames:[],events:0,running:true,last:performance.now()};
+      const s=window.__nativeHover;
+      function frame(now){s.frames.push(now-s.last);s.last=now;if(s.running)requestAnimationFrame(frame)}
+      requestAnimationFrame(frame);
+      return ['[aria-label="Settings"]','.account-avatar-btn','[aria-label="Maximize"]','[aria-label="Minimize"]']
+        .map(selector => {const el=document.querySelector(selector);const r=el.getBoundingClientRect();
+          el.addEventListener('pointerover',()=>s.events++);return {x:r.x+r.width/2,y:r.y+r.height/2};});
+    })()`);
+    const start = performance.now();
+    for (let i = 0; i < 400; i++)
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[i % 4] });
+    const stress = await evaluate(`(async()=>{
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const s=window.__nativeHover;s.running=false;
+      document.querySelector('[aria-label="Settings"]').click();
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      if(!document.querySelector('.settings-dialog'))throw Error('Native Settings failed after rapid hover');
+      document.querySelector('[aria-label="Close settings"]').click();
+      await new Promise(r=>requestAnimationFrame(r));
+      document.querySelector('.account-avatar-btn').click();
+      await new Promise(r=>requestAnimationFrame(r));
+      if(!document.querySelector('.account-menu'))throw Error('Native profile failed after rapid hover');
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+      document.querySelector('[aria-label="Maximize"]').click();
+      await new Promise(r=>setTimeout(r,150));
+      if(!await window.__TAURI_INTERNALS__.invoke('win_is_maximized'))throw Error('Native maximize failed after rapid hover');
+      document.querySelector('[aria-label="Restore"]').click();
+      await new Promise(r=>setTimeout(r,150));
+      if(await window.__TAURI_INTERNALS__.invoke('win_is_maximized'))throw Error('Native restore failed after rapid hover');
+      document.querySelector('[aria-label="Minimize"]').click();
+      await new Promise(r=>setTimeout(r,150));
+      if(!await window.__TAURI_INTERNALS__.invoke('plugin:window|is_minimized',{label:'main'}))
+        throw Error('Native minimize failed after rapid hover');
+      return {hoverCrossings:s.events,hoverMaxFrameMs:Math.round(Math.max(...s.frames)),settingsAndProfileOpened:true,windowControlsWorked:true};
+    })()`);
+    if (stress.hoverCrossings < 390) throw Error('Native pointer events stopped reaching controls');
+    const result = { ...stress, hoverStressMs: Math.round(performance.now() - start) };
+    results.push(result);
+    console.log(JSON.stringify(result));
+  }
+  const sizes = native ? [] : (process.env.PERF_SIZES || '1000,10000,50000').split(',').map(Number);
   if (sizes.some((size) => !Number.isInteger(size) || size < 1))
     throw new Error('PERF_SIZES must contain positive integers');
   for (const count of sizes) {
@@ -147,6 +252,131 @@ try {
     if (!(await evaluate(`!!document.querySelector('.contact-row')`)))
       throw new Error('Contact list did not load');
     await evaluate(`document.fonts.ready`);
+    const readyMs = Math.round(await evaluate('performance.now()'));
+    const points = await evaluate(`(() => {
+      window.__hoverStress = {frames:[], running:true, last:performance.now(), events:0};
+      const state = window.__hoverStress;
+      function frame(now) { state.frames.push(now-state.last); state.last=now;
+        if(state.running) requestAnimationFrame(frame); }
+      requestAnimationFrame(frame);
+      return ['[aria-label="Settings"]','.account-avatar-btn','[aria-label="Maximize"]','[aria-label="Minimize"]']
+        .map(selector => { const el=document.querySelector(selector); if(!el) throw Error('Missing '+selector);
+          el.addEventListener('pointerover',()=>state.events++);
+          const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; });
+    })()`);
+    const stressStart = performance.now();
+    for (let i = 0; i < 400; i++) {
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[i % points.length] });
+    }
+    const hoverStress = await evaluate(`(async () => {
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const s=window.__hoverStress; s.running=false;
+      return {hoverCrossings:s.events, hoverMaxFrameMs:Math.round(Math.max(...s.frames))};
+    })()`);
+    hoverStress.hoverStressMs = Math.round(performance.now() - stressStart);
+    if (hoverStress.hoverCrossings < 390)
+      throw Error('Rapid hover stopped reaching the titlebar controls');
+    const menus = await evaluate(`(async () => {
+      const paint = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const times = {};
+      async function open(name, action, selector) {
+        const start = performance.now(); action(); await paint();
+        const element = document.querySelector(selector);
+        if (!element) throw Error('Missing menu: ' + name);
+        if (${process.env.PERF_ASSERT === '1'} && element.getAnimations({subtree:true}).length)
+          throw Error('Menu input feedback is still animated: ' + name);
+        await Promise.all(element.getAnimations({subtree:true}).map(a => a.finished.catch(() => {})));
+        times[name] = Math.round(performance.now() - start);
+      }
+      const click = selector => document.querySelector(selector).click();
+      await open('profileOpenMs', () => click('.account-avatar-btn'), '.account-menu');
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); await paint();
+      if (document.querySelector('.account-menu')) throw Error('Profile menu did not close on Escape');
+      await open('snapshotOpenMs', () => click('.snapshot-chip'), '.snapshot-popover');
+      click('.snapshot-chip'); await paint();
+      await open('settingsOpenMs', () => click('[aria-label="Settings"]'), '.settings-dialog');
+      if (!document.querySelector('.settings-dialog').contains(document.activeElement)) throw Error('Settings focus missing');
+      await open('settingsSelectMs', () => click('[aria-label="Contact density"]'), '.custom-select-menu');
+      const list = document.querySelector('.custom-select-menu');
+      list.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true})); await paint();
+      if (document.querySelector('.custom-select-menu')) throw Error('Select did not close');
+      await open('countrySelectMs', () => click('[aria-label="Default phone country code"]'), '.custom-select-menu');
+      document.querySelector('.custom-select-menu').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true})); await paint();
+      const tab = text => [...document.querySelectorAll('.settings-tabs button')].find(e => e.textContent.includes(text));
+      await open('scheduleTabMs', () => tab('Capture Schedule').click(), '.settings-dialog');
+      await open('aboutTabMs', () => tab('About').click(), '.settings-dialog');
+      await open('preferencesTabMs', () => tab('Preferences').click(), '.settings-dialog');
+      click('[aria-label="Close settings"]'); await paint();
+      if (document.querySelector('.settings-dialog')) throw Error('Settings did not close');
+      await open('sortMenuMs', () => click('.th-sort-tune-btn'), '.th-sort-popover');
+      click('.menu-scrim'); await paint();
+      await open('columnsMenuMs', () => click('[aria-label="Change column order"]'), '.col-order-dialog');
+      click('.col-order-btn-done'); await paint();
+      await open('contextMenuMs', () => document.querySelector('.contact-row').dispatchEvent(
+        new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:300})), '.custom-context-menu');
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); await paint();
+      if (document.querySelector('.custom-context-menu')) throw Error('Context menu did not close');
+      return times;
+    })()`);
+    // Use real pointer input: synthetic mouse events do not activate CSS :hover.
+    const hoverTimes: Record<string, number> = {};
+    for (const [name, selector] of [
+      ['settingsHoverMs', '[aria-label="Settings"]'],
+      ['profileHoverMs', '.account-avatar-btn'],
+    ]) {
+      const point = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        window.__controlHoverStarted = 0;
+        el.addEventListener('pointerover', () => window.__controlHoverStarted = performance.now(), {once:true});
+        const rect = el.getBoundingClientRect(); return {x:rect.x + rect.width/2, y:rect.y + rect.height/2};
+      })()`);
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+      hoverTimes[name] = await evaluate(`(async () => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        await new Promise(r => requestAnimationFrame(r));
+        if (!window.__controlHoverStarted || !el.matches(':hover')) throw Error('Pointer did not reach control');
+        const animations = el.getAnimations();
+        if (${process.env.PERF_ASSERT === '1'} && animations.length) throw Error('Animated control hover');
+        await Promise.all(animations.map(a => a.finished.catch(() => {})));
+        return Math.round(performance.now() - window.__controlHoverStarted);
+      })()`);
+    }
+    const hoverTarget = await evaluate(`(() => {
+      const el = [...document.querySelectorAll('.nav-item')].find(e => e.textContent.includes('Changes'));
+      const rect = el.getBoundingClientRect();
+      window.__hoverStarted = 0;
+      el.addEventListener('pointerover', () => window.__hoverStarted = performance.now(), {once:true});
+      return {x:rect.x + rect.width/2, y:rect.y + rect.height/2};
+    })()`);
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverTarget });
+    const navigation = await evaluate(`(async () => {
+      const paint = () => new Promise(r => requestAnimationFrame(r));
+      const el = [...document.querySelectorAll('.nav-item')].find(e => e.textContent.includes('Changes'));
+      await paint();
+      await Promise.all(el.getAnimations().map(a => a.finished.catch(() => {})));
+      const hoverSettledMs = Math.round(performance.now() - window.__hoverStarted);
+      const menu = document.querySelector('[aria-label="Main menu"]');
+      const slot = document.querySelector('.sidebar-slot');
+      const sidebar = document.querySelector('.sidebar');
+      const toggle = async (collapsed) => {
+        const start = performance.now();
+        menu.click(); await paint();
+        const layoutTransitions = slot.getAnimations().length;
+        await Promise.all([...slot.getAnimations(), ...sidebar.getAnimations()].map(a => a.finished.catch(() => {})));
+        await paint();
+        if (slot.classList.contains('collapsed') !== collapsed || sidebar.inert !== collapsed)
+          throw Error('Sidebar visibility and interactivity disagree');
+        return {ms: Math.round(performance.now() - start), layoutTransitions};
+      };
+      const collapse = await toggle(true);
+      const expand = await toggle(false);
+      // Rapid reversal must leave the panel visible and its navigation clickable.
+      menu.click(); await paint(); menu.click(); await paint();
+      await Promise.all(sidebar.getAnimations().map(a => a.finished.catch(() => {})));
+      if (sidebar.inert || getComputedStyle(sidebar).visibility !== 'visible') throw Error('Sidebar stuck after reversal');
+      return {hoverSettledMs, collapseSettledMs:collapse.ms, expandSettledMs:expand.ms,
+        sidebarLayoutTransitions:collapse.layoutTransitions + expand.layoutTransitions};
+    })()`);
     const metrics = await evaluate(`(async()=>{
       const paint = () => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
       const times = {};
@@ -154,7 +384,6 @@ try {
       async function measure(name, action) {const t=performance.now();action();await paint();times[name]=Math.round((performance.now()-t)*10)/10;}
       const frames=[]; let running=true; let prev=performance.now();
       function frame(now){frames.push(now-prev);prev=now;if(running)requestAnimationFrame(frame);}requestAnimationFrame(frame);
-      times.readyMs=Math.round(performance.now());
       times.contactRows=document.querySelectorAll('.contact-row').length;
       await measure('sortMs',()=>document.querySelector('.th-sort-toggle-btn').click());
       const input=document.querySelector('.search-input');
@@ -201,7 +430,16 @@ try {
       running=false;times.maxFrameMs=Math.round(Math.max(...frames));
       times.errors=window.__perfErrors;return times;
     })()`);
-    results.push({ contacts: count, revisions, ...metrics });
+    results.push({
+      contacts: count,
+      revisions,
+      readyMs,
+      ...hoverStress,
+      ...menus,
+      ...hoverTimes,
+      ...navigation,
+      ...metrics,
+    });
     if (process.env.PERF_MAX_ACTION_MS) {
       const limit = Number(process.env.PERF_MAX_ACTION_MS);
       if (!(limit > 0)) throw new Error('PERF_MAX_ACTION_MS must be positive');
@@ -224,9 +462,23 @@ try {
       (metrics.contactRows > 100 || metrics.changeCards > 50 || metrics.changelogCards > 50)
     )
       throw new Error('Rendered list exceeded its bounded size');
+    if (process.env.PERF_ASSERT === '1' && navigation.sidebarLayoutTransitions !== 0)
+      throw new Error('Sidebar toggle animated the workspace layout');
     if (process.env.PERF_SCREENSHOT === '1') {
+      await evaluate(`(async () => {
+        const sidebar = document.querySelector('.sidebar');
+        await Promise.all(sidebar.getAnimations().map(a => a.finished.catch(() => {})));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
       const shot = await call('Page.captureScreenshot', { format: 'png' });
       writeFileSync(`.smoke/performance-${count}.png`, Buffer.from(shot.data, 'base64'));
+      await evaluate(`(async () => {
+        document.querySelector('[aria-label="Main menu"]').click();
+        await new Promise(r => requestAnimationFrame(r));
+        await Promise.all(document.querySelector('.sidebar').getAnimations().map(a => a.finished.catch(() => {})));
+      })()`);
+      const expanded = await call('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(`.smoke/performance-${count}-menu.png`, Buffer.from(expanded.data, 'base64'));
     }
     await call('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   }
@@ -236,8 +488,9 @@ try {
     JSON.stringify(
       {
         date: new Date().toISOString(),
-        environment:
-          'Headless Chromium; production build; mocked IPC; timings are action to two animation frames, not native INP or database timings',
+        environment: native
+          ? 'Native WebView2; development frontend; temporary fixture archive; real desktop IPC; CDP-injected pointer events'
+          : 'Headless Chromium; production frontend; mocked IPC; timings are action to two animation frames, not INP or database timings',
         results,
       },
       null,

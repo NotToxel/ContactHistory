@@ -54,13 +54,10 @@ button:disabled {
   justify-content: center;
 }
 .account-avatar-btn {
-  transition:
-    box-shadow var(--motion-fast),
-    transform var(--motion-fast);
+  transition: none;
 }
 .account-avatar-btn:hover {
   box-shadow: 0 0 0 3px var(--google-blue-pill);
-  transform: scale(1.04);
 }
 .account-avatar-btn[aria-expanded='true'] {
   box-shadow: 0 0 0 3px var(--google-blue);
@@ -112,7 +109,6 @@ button:disabled {
   box-shadow:
     0 12px 34px rgba(32, 33, 36, 0.15),
     0 2px 6px rgba(32, 33, 36, 0.08);
-  animation: popover-in var(--motion-standard) var(--motion-ease) both;
   transform-origin: top right;
 }
 .account-menu {
@@ -141,9 +137,7 @@ button:disabled {
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition:
-    background var(--motion-fast),
-    transform var(--motion-fast);
+  transition: none;
 }
 .account-menu-item {
   min-height: 64px;
@@ -167,7 +161,7 @@ button:disabled {
 .account-menu-item:active,
 .account-menu-action:active,
 .snapshot-menu-item:active {
-  transform: scale(0.985);
+  background: var(--google-surface-active);
 }
 .account-menu-item.selected,
 .snapshot-menu-item.selected {
@@ -251,14 +245,21 @@ button:disabled {
 .col-order-btn,
 .star-btn {
   transition:
-    background-color var(--motion-fast),
-    color var(--motion-fast),
-    border-color var(--motion-fast),
     box-shadow var(--motion-fast),
     transform var(--motion-fast);
 }
+/* Navigation feedback must track the pointer and click immediately. */
+.nav-item,
+.icon-btn {
+  transition: none;
+}
 .nav-item:active,
-.icon-btn:active,
+.icon-btn:active {
+  background-color: var(--google-surface-active);
+}
+.nav-item.active:active {
+  background-color: var(--google-blue-pill);
+}
 .snapshot-chip:active,
 .capture-btn:active,
 .btn-primary:active,

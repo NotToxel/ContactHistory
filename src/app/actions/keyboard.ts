@@ -19,6 +19,7 @@ export function handleGlobalKeyDown(
     | 'selectNextContact'
     | 'selectPreviousContact'
     | 'selectedContactKeys'
+    | 'showAccountMenu'
     | 'showDownloadMenu'
     | 'showSelectionMenu'
     | 'showSettingsModal'
@@ -123,6 +124,11 @@ export function handleGlobalKeyDown(
   }
 
   if (event.key === 'Escape') {
+    if (this.showAccountMenu || this.showSnapshotDropdown) {
+      this.showAccountMenu = false;
+      this.showSnapshotDropdown = false;
+      return;
+    }
     this.showSnapshotDropdown = false;
     this.showSelectionMenu = false;
     this.showDownloadMenu = false;

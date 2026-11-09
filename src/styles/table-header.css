@@ -202,7 +202,6 @@
   z-index: 1000 !important;
   display: flex;
   flex-direction: column;
-  animation: sortMenuIn 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   transform-origin: top left;
 }
 
