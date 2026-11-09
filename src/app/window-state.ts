@@ -5,6 +5,7 @@ export function observeWindowState(app: Pick<AppModel, 'appWindow' | 'isMaximize
   let disposed = false;
   let revision = 0;
   let unlisten: (() => void) | undefined;
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function refresh(): Promise<void> {
     const currentRevision = ++revision;
@@ -16,20 +17,28 @@ export function observeWindowState(app: Pick<AppModel, 'appWindow' | 'isMaximize
     }
   }
 
-  void app.appWindow.onResized(() => {
-    void refresh();
-  }).then((unsubscribe) => {
-    if (disposed) unsubscribe();
-    else {
-      unlisten = unsubscribe;
-      void refresh();
-    }
-  }).catch(() => {
-    if (!disposed) void refresh();
-  });
+  void app.appWindow
+    .onResized(() => {
+      // Native resize events arrive continuously during dragging. Query the final
+      // maximize state once the burst settles, rather than making an IPC per event.
+      revision++;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => void refresh(), 50);
+    })
+    .then((unsubscribe) => {
+      if (disposed) unsubscribe();
+      else {
+        unlisten = unsubscribe;
+        void refresh();
+      }
+    })
+    .catch(() => {
+      if (!disposed) void refresh();
+    });
 
   return () => {
     disposed = true;
+    clearTimeout(resizeTimer);
     unlisten?.();
   };
 }

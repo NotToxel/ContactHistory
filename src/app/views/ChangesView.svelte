@@ -1,11 +1,36 @@
 <script lang="ts">
   import SnapshotSelect from '../../lib/SnapshotSelect.svelte';
   import ContactChangeCard from '../../lib/ContactChangeCard.svelte';
+  import ChangePagination from './ChangePagination.svelte';
+  import { pageRange } from '../pagination';
+  import { changelogSnapshotGroups } from '../selectors';
 
   import type { AppModel } from '../model.svelte';
   let { app }: { app: AppModel } = $props();
 
   let showCustomSelectors = $state(false);
+  let comparisonPage = $state(0);
+  let changelogPage = $state(0);
+  const comparisonRange = $derived(pageRange(app.filteredComparisonChanges.length, comparisonPage));
+  const changelogRange = $derived(pageRange(app.filteredChangelog.length, changelogPage));
+  const visibleGroups = $derived(
+    changelogSnapshotGroups.call({
+      captures: app.captures,
+      filteredChangelog: app.filteredChangelog.slice(changelogRange.start, changelogRange.end),
+    }),
+  );
+  $effect(() => {
+    app.changes;
+    app.comparisonSearch;
+    app.comparisonKindFilter;
+    comparisonPage = 0;
+  });
+  $effect(() => {
+    app.changelogSearch;
+    app.changelogKindFilter;
+    app.selected?.id;
+    changelogPage = 0;
+  });
 
   const priorSnapshotSeq = $derived(
     app.compareTargetSeq !== null
@@ -318,7 +343,8 @@
     {/if}
 
     <!-- Changes Card List -->
-    {#each app.filteredComparisonChanges as change (change.resource_name + '-' + change.version)}
+    <ChangePagination total={app.filteredComparisonChanges.length} bind:page={comparisonPage} />
+    {#each app.filteredComparisonChanges.slice(comparisonRange.start, comparisonRange.end) as change (change.resource_name + '-' + change.version)}
       <ContactChangeCard
         {change}
         labels={app.groupMap}
@@ -340,6 +366,7 @@
         afterSequence={app.compareTargetSeq}
       />
     {/each}
+    <ChangePagination total={app.filteredComparisonChanges.length} bind:page={comparisonPage} />
 
     {#if app.changes.length === 0}
       <div class="empty-state">
@@ -414,7 +441,9 @@
         <input
           type="text"
           class="changes-search-input"
-          placeholder="Search entire changelog by name or field..."
+          placeholder={app.hasMoreChangelog
+            ? 'Search loaded changes by name or field...'
+            : 'Search entire changelog by name or field...'}
           bind:value={app.changelogSearch}
         />
         {#if app.changelogSearch}
@@ -465,7 +494,13 @@
       </div>
     </div>
 
-    {#if app.loadingChangelog}
+    {#if app.hasMoreChangelog}
+      <p class="empty-state-desc" role="status">
+        Showing {app.changelogList.length} recent revisions. Counts and search cover these loaded revisions.
+        Load older changes to include earlier history.
+      </p>
+    {/if}
+    {#if app.loadingChangelog && app.changelogList.length === 0}
       <div class="empty-state" style="padding: 60px 20px;">
         <span
           class="material-symbols-outlined spin"
@@ -473,10 +508,11 @@
         >
         <h3 class="empty-state-title">Loading entire changelog...</h3>
       </div>
-    {:else if app.changelogSnapshotGroups.length > 0}
+    {:else if visibleGroups.length > 0}
+      <ChangePagination total={app.filteredChangelog.length} bind:page={changelogPage} />
       <!-- Chronological Snapshot Timeline Feed -->
       <div class="timeline-feed">
-        {#each app.changelogSnapshotGroups as group (group.sequence)}
+        {#each visibleGroups as group (group.sequence)}
           {@const isCollapsed = app.collapsedSnapshots.has(group.sequence)}
           <div class="timeline-snapshot-block">
             <div class="timeline-node-pin"></div>
@@ -552,6 +588,7 @@
           </div>
         {/each}
       </div>
+      <ChangePagination total={app.filteredChangelog.length} bind:page={changelogPage} />
     {:else}
       <div class="empty-state">
         <span
@@ -568,6 +605,16 @@
           {/if}
         </p>
       </div>
+    {/if}
+    {#if app.hasMoreChangelog}
+      <button
+        type="button"
+        class="compare-quick-btn"
+        disabled={app.loadingChangelog}
+        onclick={() => app.refreshAllChanges(true)}
+      >
+        {app.loadingChangelog ? 'Loading older changes...' : 'Load older changes'}
+      </button>
     {/if}
   {/if}
 </div>

@@ -43,6 +43,10 @@ export async function selectAccount(
     | 'capture'
     | 'captures'
     | 'chosenChange'
+    | 'changelogList'
+    | 'changelogRequest'
+    | 'hasMoreChangelog'
+    | 'loadingChangelog'
     | 'connected'
     | 'detail'
     | 'due'
@@ -63,6 +67,10 @@ export async function selectAccount(
   this.missingFields = [];
   this.error = '';
   this.selected = account;
+  this.changelogRequest++;
+  this.changelogList = [];
+  this.hasMoreChangelog = false;
+  this.loadingChangelog = false;
   this.detail = undefined;
   this.chosenChange = undefined;
   this.search = '';

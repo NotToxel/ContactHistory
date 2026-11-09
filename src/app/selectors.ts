@@ -43,12 +43,25 @@ export function searchResults(
   const matches: Array<{
     contact: Contact;
     score: number;
+    name: string;
   }> = [];
   for (const contact of this.allSnapshotContacts) {
     if (!this.matchesContact(contact, queryTokens, digitTokens)) continue;
-    const name = this.normalizeSearchText(this.getDisplayName(contact));
-    const email = this.normalizeSearchText(this.getPrimaryEmail(contact.payload));
-    const nick = this.normalizeSearchText(this.getNickname(contact.payload));
+    let rank = searchRanks.get(contact);
+    if (!rank) {
+      const displayName = this.getDisplayName(contact);
+      const name = this.normalizeSearchText(displayName);
+      rank = {
+        displayName,
+        name,
+        words: name.split(/[\s@._\-/,+]+/).filter(Boolean),
+        email: this.normalizeSearchText(this.getPrimaryEmail(contact.payload)),
+        nick: this.normalizeSearchText(this.getNickname(contact.payload)),
+        favourite: this.isFavourite(contact),
+      };
+      searchRanks.set(contact, rank);
+    }
+    const { name, email, nick } = rank;
     let score = 0;
     // 1. Name starts with full query
     if (name.startsWith(normQuery)) {
@@ -59,8 +72,7 @@ export function searchResults(
       score += 800;
     }
     // 3. Word in name starts with query
-    const nameWords = name.split(/[\s@._\-/,+]+/).filter(Boolean);
-    if (nameWords.some((w) => w.startsWith(normQuery))) {
+    if (rank.words.some((w) => w.startsWith(normQuery))) {
       score += 600;
     }
     // 4. Nickname starts with query
@@ -76,29 +88,70 @@ export function searchResults(
       score += 200;
     }
     // 7. Starred bonus
-    if (this.isFavourite(contact)) {
+    if (rank.favourite) {
       score += 50;
     }
-    matches.push({ contact, score });
+    // Only ten suggestions are displayed. Keep a bounded, stable ranking
+    // instead of sorting every match for broad queries in large snapshots.
+    const candidate = { contact, score, name: rank.displayName };
+    const last = matches[9];
+    if (
+      last &&
+      (score < last.score ||
+        (score === last.score && sortCollator.compare(candidate.name, last.name) >= 0))
+    )
+      continue;
+    const position = matches.findIndex(
+      (match) =>
+        score > match.score ||
+        (score === match.score && sortCollator.compare(candidate.name, match.name) < 0),
+    );
+    if (position !== -1) matches.splice(position, 0, candidate);
+    else if (matches.length < 10) matches.push(candidate);
+    if (matches.length > 10) matches.pop();
   }
-  matches.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    return sortCollator.compare(this.getDisplayName(a.contact), this.getDisplayName(b.contact));
-  });
-  return matches.slice(0, 10).map((m) => m.contact);
+  return matches.map((m) => m.contact);
 }
 
 const sortCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const searchRanks = new WeakMap<
+  Contact,
+  {
+    displayName: string;
+    name: string;
+    words: string[];
+    email: string;
+    nick: string;
+    favourite: boolean;
+  }
+>();
+const changeSearchTexts = new WeakMap<Change, string>();
+
+function matchesChange(change: Change, query: string): boolean {
+  let text = changeSearchTexts.get(change);
+  if (text === undefined) {
+    text = [
+      change.resource_name,
+      extractDisplayName(change.after),
+      extractDisplayName(change.before),
+      JSON.stringify(change.after || ''),
+      JSON.stringify(change.before || ''),
+    ]
+      .join('\n')
+      .toLowerCase();
+    changeSearchTexts.set(change, text);
+  }
+  return text.includes(query);
+}
 
 export function sortedContacts(
   this: Pick<AppModel, 'contacts' | 'getContactSortKey' | 'nameSortDirection' | 'nameSortField'>,
 ): Contact[] {
-  return [...this.contacts].sort((a, b) => {
-    const keyA = this.getContactSortKey(a, this.nameSortField);
-    const keyB = this.getContactSortKey(b, this.nameSortField);
-    const cmp = sortCollator.compare(keyA, keyB);
-    return this.nameSortDirection === 'asc' ? cmp : -cmp;
-  });
+  const direction = this.nameSortDirection === 'asc' ? 1 : -1;
+  return this.contacts
+    .map((contact) => ({ contact, key: this.getContactSortKey(contact, this.nameSortField) }))
+    .sort((a, b) => direction * sortCollator.compare(a.key, b.key))
+    .map(({ contact }) => contact);
 }
 
 export function favouriteContacts(
@@ -125,15 +178,7 @@ export function filteredComparisonChanges(
   }
   const q = this.comparisonSearch.trim().toLowerCase();
   if (q) {
-    list = list.filter((c) => {
-      const nameA = extractDisplayName(c.after).toLowerCase();
-      const nameB = extractDisplayName(c.before).toLowerCase();
-      const res = c.resource_name.toLowerCase();
-      if (nameA.includes(q) || nameB.includes(q) || res.includes(q)) return true;
-      const textA = JSON.stringify(c.after || '').toLowerCase();
-      const textB = JSON.stringify(c.before || '').toLowerCase();
-      return textA.includes(q) || textB.includes(q);
-    });
+    list = list.filter((c) => matchesChange(c, q));
   }
   return list;
 }
@@ -158,15 +203,7 @@ export function filteredChangelog(
   }
   const q = this.changelogSearch.trim().toLowerCase();
   if (q) {
-    list = list.filter((c) => {
-      const nameA = extractDisplayName(c.after).toLowerCase();
-      const nameB = extractDisplayName(c.before).toLowerCase();
-      const res = c.resource_name.toLowerCase();
-      if (nameA.includes(q) || nameB.includes(q) || res.includes(q)) return true;
-      const textA = JSON.stringify(c.after || '').toLowerCase();
-      const textB = JSON.stringify(c.before || '').toLowerCase();
-      return textA.includes(q) || textB.includes(q);
-    });
+    list = list.filter((c) => matchesChange(c, q));
   }
   return list;
 }
@@ -187,9 +224,10 @@ export function changelogSnapshotGroups(
   this: Pick<AppModel, 'captures' | 'filteredChangelog'>,
 ): SnapshotChangelogGroup[] {
   const map = new Map<number, SnapshotChangelogGroup>();
+  const capturesBySequence = new Map(this.captures.map((capture) => [capture.sequence, capture]));
   for (const item of this.filteredChangelog) {
     if (!map.has(item.capture_sequence)) {
-      const cap = this.captures.find((c) => c.sequence === item.capture_sequence);
+      const cap = capturesBySequence.get(item.capture_sequence);
       map.set(item.capture_sequence, {
         sequence: item.capture_sequence,
         committed_at: item.committed_at,

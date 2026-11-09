@@ -103,6 +103,11 @@ impl Store {
         } else if version != 1 {
             bail!("unsupported archive schema version {version}");
         }
+        // Also install on existing v1 archives. This lets history pages walk
+        // revisions in display order without sorting the entire archive.
+        db.execute_batch(
+            "CREATE INDEX IF NOT EXISTS contact_revisions_capture_order ON contact_revisions(first_capture,id);",
+        )?;
         Ok(db)
     }
     pub fn verify(&self, account: &Account, db: &Connection) -> Result<()> {
@@ -140,6 +145,23 @@ pub fn default_root() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_archives_gain_history_order_index_on_reopen() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().to_path_buf()).unwrap();
+        let account = store.add_account("index-test", "index@example.test").unwrap();
+        let db = store.open_db(&account.id).unwrap();
+        db.execute_batch("DROP INDEX contact_revisions_capture_order").unwrap();
+        drop(db);
+        let db = store.open_db(&account.id).unwrap();
+        let plan: String = db.query_row(
+            "EXPLAIN QUERY PLAN SELECT id FROM contact_revisions ORDER BY first_capture DESC,id DESC LIMIT 2000 OFFSET 40000",
+            [], |row| row.get(3),
+        ).unwrap();
+        assert!(plan.contains("contact_revisions_capture_order"), "{plan}");
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+    }
 
     #[test]
     fn verify_auto_heals_missing_account_metadata() {

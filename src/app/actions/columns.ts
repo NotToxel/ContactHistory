@@ -4,6 +4,7 @@ import { writeStoredValue, removeStoredValue } from '../../lib/storage';
 import { DEFAULT_COLUMNS, DEFAULT_COLUMN_WIDTHS } from '../layout';
 import type { AppModel } from '../model.svelte';
 import type { ColumnKey } from '../types';
+import { frameUpdate } from '../frame-update';
 export function onResizeStart(
   this: Pick<AppModel, 'activeDragCleanup' | 'colWidths' | 'resizingCol' | 'startWidth' | 'startX'>,
   col: ColumnKey,
@@ -15,13 +16,15 @@ export function onResizeStart(
   this.resizingCol = col;
   this.startX = e.clientX;
   this.startWidth = this.colWidths[col];
-  const onMouseMove = (moveEvent: MouseEvent) => {
+  const pending = frameUpdate((clientX: number) => {
     if (!this.resizingCol) return;
-    const diff = moveEvent.clientX - this.startX;
+    const diff = clientX - this.startX;
     const newWidth = Math.max(MIN_COLUMN_WIDTH, this.startWidth + diff);
     this.colWidths[this.resizingCol] = newWidth;
-  };
+  });
+  const onMouseMove = (moveEvent: MouseEvent) => pending.push(moveEvent.clientX);
   const onMouseUp = () => {
+    pending.flush();
     this.activeDragCleanup = undefined;
     this.resizingCol = null;
     window.removeEventListener('mousemove', onMouseMove);

@@ -18,6 +18,52 @@ fn scan(contacts: Vec<Value>) -> Scan {
         media: vec![],
     }
 }
+
+// Opt-in: bun run perf:rust. Uses temporary archives, never APPDATA.
+#[test]
+#[ignore = "synthetic archive scalability benchmark"]
+fn scalability_benchmark() {
+    use std::time::Instant;
+    for count in [1_000usize, 10_000, 50_000] {
+        let (_temp, store, account) = setup();
+        let start = Instant::now();
+        for snapshot in 1..=5 {
+            let contacts = (0..count).map(|i| json!({
+                "resourceName": format!("people/{i}"),
+                "names": [{"displayName": format!("Contact {i}")}],
+                "emailAddresses": [{"value": format!("contact{i}-v{snapshot}@example.test")}],
+                "phoneNumbers": [{"value": "+442079461234"}],
+                "biographies": [{"value": "Synthetic scalability benchmark"}]
+            })).collect();
+            publish(&store, &account, scan(contacts), "fixture").unwrap();
+        }
+        let seed_ms = start.elapsed().as_millis();
+        let start = Instant::now();
+        let rows = contacts(&store, &account, 5, "", None, 0).unwrap();
+        let contacts_ms = start.elapsed().as_millis();
+        assert_eq!(rows.len(), count);
+        let start = Instant::now();
+        let json = serde_json::to_vec(&rows).unwrap();
+        let serialize_ms = start.elapsed().as_millis();
+        let start = Instant::now();
+        let changes = compare_snapshots(&store, &account, 4, 5).unwrap();
+        let compare_ms = start.elapsed().as_millis();
+        assert_eq!(changes.len(), count);
+        let start = Instant::now();
+        let page = all_changes(&store, &account, Some(2000), Some(0)).unwrap();
+        let changelog_ms = start.elapsed().as_millis();
+        assert_eq!(page.len(), 2000);
+        let start = Instant::now();
+        let older = all_changes(&store, &account, Some(2000), Some((count * 4) as i64)).unwrap();
+        let older_ms = start.elapsed().as_millis();
+        assert_eq!(older.len(), count.min(2000));
+        let start = Instant::now();
+        let history = contact_history(&store, &account, "people/0").unwrap();
+        let history_ms = start.elapsed().as_millis();
+        assert_eq!(history.len(), 5);
+        println!("SCALABILITY contacts={count} revisions={} seed_ms={seed_ms} contacts_ms={contacts_ms} serialize_ms={serialize_ms} payload_bytes={} compare_ms={compare_ms} changelog_ms={changelog_ms} older_ms={older_ms} history_ms={history_ms}", count * 5, json.len());
+    }
+}
 #[test]
 fn contact_timeline_tracks_edits_deletion_restoration_and_isolation() {
     let (_temp, store, account) = setup();

@@ -1,6 +1,15 @@
 import { matchesMissingFields } from '../../lib/missing-fields';
 import { type Contact } from '../../lib/ipc';
 import type { AppModel } from '../model.svelte';
+// Archive contacts are immutable snapshots. Weak keys release the index when a
+// snapshot is replaced; label-map identity invalidates translated label names.
+const searchIndexes = new WeakMap<
+  object,
+  {
+    labels: Map<string, string>;
+    contacts: WeakMap<Contact, { normalized: string; words: string[]; digits: string }>;
+  }
+>();
 // Blazing Fast Typo-Tolerant Search Engine
 export function normalizeSearchText(str: string): string {
   return str
@@ -67,7 +76,7 @@ export function matchesContact(
   this: Pick<
     AppModel,
     | 'getAllEmails'
-    | 'getAllPhones'
+    | 'groupMap'
     | 'getContactLabels'
     | 'getDisplayName'
     | 'getNickname'
@@ -82,26 +91,37 @@ export function matchesContact(
   digitTokens: string[],
 ): boolean {
   if (!queryTokens.length) return true;
-  const name = this.getDisplayName(c);
-  const nick = this.getNickname(c.payload);
-  const emails = this.getAllEmails(c.payload)
-    .map((e) => e.value)
-    .join(' ');
-  const phones = this.getAllPhones(c.payload)
-    .map((p) => p.value)
-    .join(' ');
-  const org = this.getOrganization(c.payload);
-  const addr = this.getPrimaryAddress(c.payload);
-  const notes = this.getNotes(c.payload);
-  const labels = this.getContactLabels(c.payload).join(' ');
-  const rawCombined = `${name} ${nick} ${emails} ${phones} ${org.org} ${org.title} ${addr} ${notes} ${labels}`;
-  const normalized = this.normalizeSearchText(rawCombined);
-  const words = normalized.split(/[\s@._\-/,+]+/).filter(Boolean);
-  const fullDigits = phones.replace(/\D/g, '');
+  let index = searchIndexes.get(this);
+  if (!index || index.labels !== this.groupMap) {
+    index = { labels: this.groupMap, contacts: new WeakMap() };
+    searchIndexes.set(this, index);
+  }
+  let entry = index.contacts.get(c);
+  if (!entry) {
+    const name = this.getDisplayName(c);
+    const nick = this.getNickname(c.payload);
+    const emails = this.getAllEmails(c.payload)
+      .map((e) => e.value)
+      .join(' ');
+    // Searching needs raw digits, not expensive locale-aware phone formatting.
+    const phones = ((c.payload.phoneNumbers as Array<{ value?: string }>) || [])
+      .map((p) => p?.value || '')
+      .join(' ');
+    const org = this.getOrganization(c.payload);
+    const addr = this.getPrimaryAddress(c.payload);
+    const notes = this.getNotes(c.payload);
+    const labels = this.getContactLabels(c.payload).join(' ');
+    const rawCombined = `${name} ${nick} ${emails} ${phones} ${org.org} ${org.title} ${addr} ${notes} ${labels}`;
+    const normalized = this.normalizeSearchText(rawCombined);
+    const words = normalized.split(/[\s@._\-/,+]+/).filter(Boolean);
+    const fullDigits = phones.replace(/\D/g, '');
+    entry = { normalized, words, digits: fullDigits };
+    index.contacts.set(c, entry);
+  }
   for (let i = 0; i < queryTokens.length; i++) {
     const token = queryTokens[i];
     const digitToken = digitTokens[i];
-    if (!this.matchesToken(token, words, normalized, digitToken, fullDigits)) {
+    if (!this.matchesToken(token, entry.words, entry.normalized, digitToken, entry.digits)) {
       return false;
     }
   }

@@ -2,6 +2,7 @@ import { SIDEBAR } from '../layout';
 import { LAYOUT_STORAGE } from '../layout';
 import { writeStoredValue, removeStoredValue } from '../../lib/storage';
 import type { AppModel } from '../model.svelte';
+import { frameUpdate } from '../frame-update';
 // Sidebar Resizing Logic
 export function startSidebarResize(
   this: Pick<AppModel, 'activeDragCleanup' | 'isResizingSidebar' | 'sidebarWidth'>,
@@ -12,15 +13,17 @@ export function startSidebarResize(
   this.isResizingSidebar = true;
   document.body.style.cursor = 'col-resize';
   document.body.style.userSelect = 'none';
-  const onMouseMove = (moveEvent: MouseEvent) => {
+  const pending = frameUpdate((clientX: number) => {
     const maxAllowed = Math.max(
       SIDEBAR.min,
       Math.min(SIDEBAR.max, Math.floor(window.innerWidth * SIDEBAR.viewportRatio)),
     );
-    const newWidth = Math.min(maxAllowed, Math.max(SIDEBAR.min, moveEvent.clientX));
+    const newWidth = Math.min(maxAllowed, Math.max(SIDEBAR.min, clientX));
     this.sidebarWidth = newWidth;
-  };
+  });
+  const onMouseMove = (moveEvent: MouseEvent) => pending.push(moveEvent.clientX);
   const onMouseUp = () => {
+    pending.flush();
     this.activeDragCleanup = undefined;
     this.isResizingSidebar = false;
     document.body.style.cursor = '';

@@ -72,19 +72,41 @@ export async function refreshChangesComparison(
 }
 
 export async function refreshAllChanges(
-  this: Pick<AppModel, 'changelogList' | 'loadingChangelog' | 'selected'>,
+  this: Pick<
+    AppModel,
+    | 'changelogList'
+    | 'loadingChangelog'
+    | 'hasMoreChangelog'
+    | 'changelogRequest'
+    | 'selected'
+    | 'error'
+  >,
+  append = false,
 ): Promise<void> {
+  if (append && this.loadingChangelog) return;
+  const request = ++this.changelogRequest;
   if (!this.selected) {
     this.changelogList = [];
+    this.hasMoreChangelog = false;
+    this.loadingChangelog = false;
     return;
   }
   this.loadingChangelog = true;
-  try {
-    this.changelogList = await api.allChanges(this.selected.id, 2000, 0);
-  } catch (e) {
+  const accountId = this.selected.id;
+  if (!append) {
     this.changelogList = [];
+    this.hasMoreChangelog = false;
+  }
+  try {
+    const entries = await api.allChanges(accountId, 2000, append ? this.changelogList.length : 0);
+    if (request !== this.changelogRequest || accountId !== this.selected?.id) return;
+    this.changelogList = append ? [...this.changelogList, ...entries] : entries;
+    this.hasMoreChangelog = entries.length === 2000;
+  } catch (e) {
+    if (request !== this.changelogRequest || accountId !== this.selected?.id) return;
+    this.error = `Unable to load changelog: ${String(e)}`;
   } finally {
-    this.loadingChangelog = false;
+    if (request === this.changelogRequest) this.loadingChangelog = false;
   }
 }
 

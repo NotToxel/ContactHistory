@@ -249,14 +249,16 @@ export class AppModel {
   selectedGroups = $state<string[]>([]);
   selectedGroup = $derived(this.selectedGroups[0] ?? null);
   labelMatchMode = $state<'any' | 'all'>('any');
-  allSnapshotContacts: Contact[] = $state([]);
+  // Archive responses are immutable. Replace these arrays when a snapshot or
+  // filter changes; avoiding deep proxies keeps large archives inexpensive.
+  allSnapshotContacts: Contact[] = $state.raw([]);
   avatarMap: Record<string, string> = $state({});
   mediaCache = new Map<string, MediaView[]>();
   searchInputEl: HTMLInputElement | null = $state(null);
   searchDropdownEl: HTMLDivElement | null = $state(null);
   searchDropdownOpen = $state(false);
   searchActiveIndex = $state(0);
-  contacts: Contact[] = $state([]);
+  contacts: Contact[] = $state.raw([]);
   selectedContactKeys = $state<string[]>([]);
   selectionAnchorKey: string | null = $state(null);
   hoveredSelectionContactKey: string | null = $state(null);
@@ -281,7 +283,7 @@ export class AppModel {
   due: DueStatus | undefined = $state();
   scheduled = $state(false);
   connected = $state(false);
-  changes: Change[] = $state([]);
+  changes: Change[] = $state.raw([]);
   chosenChange: Change | undefined = $state();
   pageView: Page = $state('onboarding');
   navigationIndex = $state(0);
@@ -339,8 +341,10 @@ export class AppModel {
   changesTab = $state<'comparison' | 'changelog'>('comparison');
   comparisonSearch = $state('');
   comparisonKindFilter = $state<'all' | 'added' | 'changed' | 'removed'>('all');
-  changelogList = $state<ChangelogEntry[]>([]);
+  changelogList = $state.raw<ChangelogEntry[]>([]);
   loadingChangelog = $state(false);
+  hasMoreChangelog = $state(false);
+  changelogRequest = 0;
   changelogSearch = $state('');
   changelogKindFilter = $state<'all' | 'added' | 'changed' | 'removed'>('all');
   collapsedSnapshots = $state<Set<number>>(new Set());

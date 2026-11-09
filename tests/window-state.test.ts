@@ -4,7 +4,7 @@ import { api } from '../src/lib/ipc';
 import { observeWindowState } from '../src/app/window-state';
 
 afterEach(() => mock.restore());
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 
 function context() {
   let resize = () => {};
@@ -44,7 +44,10 @@ it('tracks native maximize and restore events without clicking the window contro
 it('ignores stale state queries after a newer resize', async () => {
   let finishOldQuery!: (value: boolean) => void;
   const query = spyOn(api, 'winIsMaximized').mockImplementation(
-    () => new Promise<boolean>((resolve) => { finishOldQuery = resolve; }),
+    () =>
+      new Promise<boolean>((resolve) => {
+        finishOldQuery = resolve;
+      }),
   );
   const ctx = context();
   const stop = observeWindowState(ctx.app);
@@ -67,4 +70,19 @@ it('releases a resize subscription that finishes after teardown', async () => {
   expect(ctx.unlisten).toHaveBeenCalledTimes(1);
   expect(query).not.toHaveBeenCalled();
   expect(ctx.app.isMaximized).toBe(false);
+});
+
+it('coalesces native resize bursts and cancels pending work on teardown', async () => {
+  const query = spyOn(api, 'winIsMaximized').mockResolvedValue(false);
+  const ctx = context();
+  const stop = observeWindowState(ctx.app);
+  await settle();
+  for (let i = 0; i < 200; i++) ctx.resize();
+  expect(query).toHaveBeenCalledTimes(1);
+  await settle();
+  expect(query).toHaveBeenCalledTimes(2);
+  ctx.resize();
+  stop();
+  await settle();
+  expect(query).toHaveBeenCalledTimes(2);
 });

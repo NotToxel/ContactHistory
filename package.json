@@ -1,11 +1,13 @@
 {
   "name": "contact-history",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "test": "bun test",
+    "perf": "bun run build && bun run scripts/performance.ts",
+    "perf:rust": "cargo test --manifest-path src-tauri/Cargo.toml scalability_benchmark -- --ignored --nocapture",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "native": "cargo run --manifest-path src-tauri/Cargo.toml --",
     "format": "prettier --write src tests",
