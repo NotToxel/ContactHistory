@@ -152,3 +152,32 @@
   background-color: rgba(60, 64, 67, 0.08);
   color: var(--google-text);
 }
+.backup-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--google-blue-surface);
+  color: var(--google-blue-container);
+  border-bottom: 1px solid var(--google-border);
+  font-size: 13px;
+}
+
+.backup-result-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.backup-result-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backup-banner > button,
+.backup-banner > .material-symbols-outlined {
+  flex-shrink: 0;
+}

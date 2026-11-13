@@ -1,5 +1,6 @@
 <script lang="ts">
   import brandLogo from '../../assets/contact-history.png';
+  import QuickSearchFilters from './QuickSearchFilters.svelte';
 
   import type { AppModel } from '../model.svelte';
   let { app }: { app: AppModel } = $props();
@@ -93,7 +94,22 @@
               <span class="material-symbols-outlined">close</span>
             </button>
           {/if}
+          <button
+            type="button"
+            class="icon-btn search-filter-trigger"
+            class:active={app.showSearchFilters}
+            aria-label="Search filters"
+            aria-expanded={app.showSearchFilters}
+            onclick={() => {
+              app.showSearchFilters = !app.showSearchFilters;
+              app.searchDropdownOpen = false;
+            }}
+          >
+            <span class="material-symbols-outlined">tune</span>
+          </button>
         </div>
+
+        {#if app.showSearchFilters}<QuickSearchFilters {app} />{/if}
 
         {#if app.searchDropdownOpen && app.search.trim()}
           <div class="search-dropdown-menu" bind:this={app.searchDropdownEl} role="listbox">
@@ -198,14 +214,6 @@
         </button>
 
         {#if app.showSnapshotDropdown}
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div
-            class="menu-scrim"
-            style="position: fixed; inset: 0; z-index: 101; background: transparent;"
-            onclick={() => (app.showSnapshotDropdown = false)}
-            role="presentation"
-          ></div>
           <div class="popover snapshot-popover" role="group" aria-label="Archive snapshots">
             <div class="popover-heading">
               <span>Archive snapshots</span>
@@ -242,7 +250,7 @@
                     class="snapshot-delete-btn"
                     aria-label={`Delete Snapshot #${cap.sequence}`}
                     title={`Delete Snapshot #${cap.sequence}`}
-                    disabled={app.busy || app.archiveActionBusy}
+                    disabled={app.busy || app.archiveActionBusy || app.backupBusy}
                     onclick={() => {
                       app.error = '';
                       app.deleteSnapshotTarget = cap;

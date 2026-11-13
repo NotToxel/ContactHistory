@@ -39,7 +39,7 @@
           onclick={() => (app.deleteSnapshotTarget = null)}>Cancel</button
         ><button
           class="btn-primary danger-button"
-          disabled={app.archiveActionBusy}
+          disabled={app.archiveActionBusy || app.backupBusy}
           onclick={app.deleteSelectedSnapshot}
           >{app.archiveActionBusy ? 'Deleting...' : 'Delete snapshot'}</button
         >

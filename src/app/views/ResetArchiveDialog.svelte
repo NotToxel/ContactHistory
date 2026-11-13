@@ -35,7 +35,7 @@
           onclick={() => (app.showResetDatabaseConfirm = false)}>Cancel</button
         ><button
           class="btn-primary danger-button"
-          disabled={app.archiveActionBusy}
+          disabled={app.archiveActionBusy || app.backupBusy}
           onclick={app.resetAllDatabase}
           >{app.archiveActionBusy ? 'Resetting...' : 'Reset database'}</button
         >

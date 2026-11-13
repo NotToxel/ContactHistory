@@ -10,6 +10,7 @@
   import AccountMenu from './app/views/AccountMenu.svelte';
   import OnboardingView from './app/views/OnboardingView.svelte';
   import ContactsView from './app/views/ContactsView.svelte';
+  import ArchiveSearchView from './app/views/ArchiveSearchView.svelte';
   import ChangesView from './app/views/ChangesView.svelte';
   import ContactDetail from './app/views/ContactDetail.svelte';
   import Sidebar from './app/views/Sidebar.svelte';
@@ -98,6 +99,30 @@
   {/if}
 
   <!-- Body Content -->
+  {#if app.backupBusy && app.backupProgress}
+    <div class="backup-banner" role="status" aria-live="polite">
+      <span class="material-symbols-outlined spin" aria-hidden="true">sync</span>
+      <span>{app.backupProgress}</span>
+    </div>
+  {:else if app.backupResult}
+    <div class="backup-banner backup-complete" role="status" aria-live="polite">
+      <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+      <div class="backup-result-copy">
+        <strong>Backup complete for {app.backupResult.email}</strong>
+        <span class="backup-result-path" title={app.backupResult.path}>{app.backupResult.path}</span
+        >
+      </div>
+      <button class="btn-secondary" onclick={app.openBackupFolder}>Open backup folder</button>
+      <button
+        class="icon-btn"
+        aria-label="Dismiss backup confirmation"
+        onclick={() => (app.backupResult = null)}
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">close</span>
+      </button>
+    </div>
+  {/if}
+
   <div class="content-body">
     {#if app.initializing}
       <div class="initial-loading-container" aria-label="Loading contacts">
@@ -118,7 +143,17 @@
           {#if app.detail}
             <ContactDetail {app} />
           {:else}<ContactsView {app} />{/if}
-        {:else if app.pageView === 'changes'}<ChangesView {app} />{/if}
+        {:else if app.pageView === 'changes'}<ChangesView {app} />
+        {:else if app.pageView === 'search'}<ArchiveSearchView {app} />
+        {:else if app.pageView === 'map'}
+          {#await import('./app/views/ContactMapView.svelte')}
+            <p role="status" style="padding: 24px;">Opening the map…</p>
+          {:then { default: ContactMapView }}
+            <ContactMapView {app} />
+          {:catch}
+            <p role="alert" style="padding: 24px;">Could not open the map. Return to Contacts and try again.</p>
+          {/await}
+        {/if}
       </main>
     {:else}
       <!-- Simple Onboarding Screen -->

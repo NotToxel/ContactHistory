@@ -1,6 +1,47 @@
 import type { AppModel } from '../model.svelte';
 import type { Page, NavigationEntry } from '../types';
 // Navigation & Data Refresh
+export function rememberContactsList(
+  this: Pick<
+    AppModel,
+    | 'pageView'
+    | 'detail'
+    | 'restoringNavigation'
+    | 'contactsViewport'
+    | 'contactsViewportKey'
+    | 'contactsListPosition'
+    | 'contactsListKey'
+    | 'search'
+    | 'navigationReady'
+  >,
+): void {
+  if (
+    this.restoringNavigation ||
+    this.pageView !== 'contacts' ||
+    this.detail ||
+    !this.contactsViewport
+  )
+    return;
+  if (this.contactsViewportKey !== this.contactsListKey) return;
+  this.contactsListPosition = {
+    key: this.contactsListKey,
+    top: this.contactsViewport.scrollTop,
+    left: this.contactsViewport.scrollLeft,
+  };
+  const entry = window.history.state as NavigationEntry | null;
+  if (this.navigationReady && entry?.contactHistoryNavigation) {
+    window.history.replaceState(
+      {
+        ...entry,
+        search: this.search,
+        listTop: this.contactsListPosition.top,
+        listLeft: this.contactsListPosition.left,
+      },
+      '',
+    );
+  }
+}
+
 export function currentNavigation(
   this: Pick<
     AppModel,
@@ -15,6 +56,9 @@ export function currentNavigation(
     | 'pageView'
     | 'selected'
     | 'selectedGroups'
+    | 'search'
+    | 'contactsListPosition'
+    | 'contactsListKey'
   >,
 ): NavigationEntry {
   return {
@@ -30,6 +74,11 @@ export function currentNavigation(
     changesTab: this.changesTab,
     compareBase: this.compareBaseSeq,
     compareTarget: this.compareTargetSeq,
+    search: this.search,
+    listTop:
+      this.contactsListPosition.key === this.contactsListKey ? this.contactsListPosition.top : 0,
+    listLeft:
+      this.contactsListPosition.key === this.contactsListKey ? this.contactsListPosition.left : 0,
   };
 }
 
@@ -62,12 +111,20 @@ export function recordNavigation(
   });
 }
 
-export function goBack(this: Pick<AppModel, 'navigationIndex'>): void {
-  if (this.navigationIndex > 0) window.history.back();
+export function goBack(this: Pick<AppModel, 'navigationIndex' | 'rememberContactsList'>): void {
+  if (this.navigationIndex > 0) {
+    this.rememberContactsList();
+    window.history.back();
+  }
 }
 
-export function goForward(this: Pick<AppModel, 'navigationIndex' | 'navigationMaxIndex'>): void {
-  if (this.navigationIndex < this.navigationMaxIndex) window.history.forward();
+export function goForward(
+  this: Pick<AppModel, 'navigationIndex' | 'navigationMaxIndex' | 'rememberContactsList'>,
+): void {
+  if (this.navigationIndex < this.navigationMaxIndex) {
+    this.rememberContactsList();
+    window.history.forward();
+  }
 }
 
 export async function restoreNavigation(
@@ -102,6 +159,10 @@ export async function restoreNavigation(
     | 'showSettingsModal'
     | 'showSnapshotDropdown'
     | 'updateDisplayedContacts'
+    | 'search'
+    | 'searchDropdownOpen'
+    | 'contactsListPosition'
+    | 'contactsListKey'
   >,
   entry: NavigationEntry,
 ): Promise<void> {
@@ -127,6 +188,13 @@ export async function restoreNavigation(
     this.missingFieldMode = entry.missingFieldMode ?? 'any';
     this.offset = 0;
     this.updateDisplayedContacts();
+    this.search = entry.search ?? '';
+    this.searchDropdownOpen = false;
+    this.contactsListPosition = {
+      key: this.contactsListKey,
+      top: Math.max(0, entry.listTop ?? 0),
+      left: Math.max(0, entry.listLeft ?? 0),
+    };
     this.pageView = entry.page;
     this.changesTab = entry.changesTab;
     this.compareBaseSeq = entry.compareBase;
@@ -169,9 +237,10 @@ export function handleNativeNavigation(
 }
 
 export function navigate(
-  this: Pick<AppModel, 'error' | 'pageView' | 'recordNavigation'>,
+  this: Pick<AppModel, 'error' | 'pageView' | 'recordNavigation' | 'rememberContactsList'>,
   to: Page,
 ): void {
+  this.rememberContactsList();
   this.pageView = to;
   this.error = '';
   this.recordNavigation();

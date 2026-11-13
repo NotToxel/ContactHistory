@@ -5,6 +5,7 @@ export async function deleteSelectedSnapshot(
   this: Pick<
     AppModel,
     | 'archiveActionBusy'
+    | 'backupBusy'
     | 'deleteSnapshotTarget'
     | 'error'
     | 'mediaCache'
@@ -14,7 +15,8 @@ export async function deleteSelectedSnapshot(
     | 'toastMessage'
   >,
 ): Promise<void> {
-  if (!this.selected || !this.deleteSnapshotTarget || this.archiveActionBusy) return;
+  if (!this.selected || !this.deleteSnapshotTarget || this.archiveActionBusy || this.backupBusy)
+    return;
   const sequence = this.deleteSnapshotTarget.sequence;
   this.archiveActionBusy = true;
   this.error = '';
@@ -36,6 +38,7 @@ export async function resetAllDatabase(
   this: Pick<
     AppModel,
     | 'archiveActionBusy'
+    | 'backupBusy'
     | 'mediaCache'
     | 'selectAccount'
     | 'selected'
@@ -45,7 +48,7 @@ export async function resetAllDatabase(
     | 'toastMessage'
   >,
 ): Promise<void> {
-  if (this.archiveActionBusy) return;
+  if (this.archiveActionBusy || this.backupBusy) return;
   this.archiveActionBusy = true;
   this.settingsError = '';
   try {
@@ -67,7 +70,13 @@ export async function resetAllDatabase(
 export async function captureNow(
   this: Pick<
     AppModel,
-    'busy' | 'captureProgress' | 'error' | 'selectAccount' | 'selected' | 'toastMessage'
+    | 'busy'
+    | 'captureProgress'
+    | 'error'
+    | 'selectAccount'
+    | 'selected'
+    | 'toastMessage'
+    | 'refreshAccountHealth'
   >,
 ): Promise<void> {
   if (!this.selected || this.busy) return;
@@ -95,6 +104,7 @@ export async function captureNow(
   } finally {
     this.busy = false;
     this.captureProgress = null;
+    await this.refreshAccountHealth();
   }
 }
 

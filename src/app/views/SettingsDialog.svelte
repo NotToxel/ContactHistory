@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import brandLogo from '../../assets/contact-history.png';
   import { version as appVersion } from '../../../package.json';
   import { type Preferences, type BirthdayFormat } from '../../lib/preferences';
@@ -10,6 +11,19 @@
   let { app }: { app: AppModel } = $props();
 
   let storagePath = $state('');
+
+  $effect(() => {
+    if (!app.showSettingsModal || !app.selected) return;
+    // Refresh on opening and while viewing Settings, including headless captures.
+    const accountId = app.selected.id;
+    untrack(() => {
+      void app.refreshAccountHealth();
+    });
+    const timer = setInterval(() => {
+      if (app.selected?.id === accountId) void app.refreshAccountHealth();
+    }, 60_000);
+    return () => clearInterval(timer);
+  });
 
   $effect(() => {
     if (app.showSettingsModal && app.settingsTab === 'about') {
@@ -282,6 +296,59 @@
             </div>
           </div>
 
+          {#if app.selected}
+            <div class="settings-section-header">
+              <h3><span class="material-symbols-outlined">fact_check</span> Capture status</h3>
+              <p>
+                A successful check can confirm that nothing changed without creating a snapshot.
+              </p>
+            </div>
+            <div class="settings-card">
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-title">Last successful check</span>
+                  <span class="setting-row-desc"
+                    >Last completed Google check, including checks with no changes.</span
+                  >
+                </div>
+                <div class="setting-row-control">
+                  {app.accountHealth?.last_successful_check
+                    ? app.formatCaptureTime(app.accountHealth.last_successful_check)
+                    : app.accountHealth
+                      ? 'No successful Google check recorded'
+                      : app.accountHealthError
+                        ? 'Unavailable'
+                        : 'Checking…'}
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-title">Last change captured</span>
+                  <span class="setting-row-desc"
+                    >Latest saved snapshot, including local imports.</span
+                  >
+                </div>
+                <div class="setting-row-control">
+                  {app.accountHealth?.last_change_captured
+                    ? app.formatCaptureTime(app.accountHealth.last_change_captured)
+                    : app.accountHealth
+                      ? 'No snapshot recorded'
+                      : app.accountHealthError
+                        ? 'Unavailable'
+                        : 'Checking…'}
+                </div>
+              </div>
+              {#if app.accountHealthError}
+                <div class="setting-row">
+                  <p class="settings-error" role="status">{app.accountHealthError}</p>
+                  <button class="btn-secondary" onclick={app.refreshAccountHealth}
+                    >Refresh status</button
+                  >
+                </div>
+              {/if}
+            </div>
+          {/if}
+
           <div class="settings-section-header">
             <h3><span class="material-symbols-outlined">database</span> Local database</h3>
             <p>Manage the archived contact data stored on this computer.</p>
@@ -298,7 +365,10 @@
               <div class="setting-row-control">
                 <button
                   class="btn-secondary danger-action"
-                  disabled={app.archiveActionBusy || app.busy || app.accounts.length === 0}
+                  disabled={app.archiveActionBusy ||
+                    app.backupBusy ||
+                    app.busy ||
+                    app.accounts.length === 0}
                   onclick={() => (app.showResetDatabaseConfirm = true)}>Reset database</button
                 >
               </div>

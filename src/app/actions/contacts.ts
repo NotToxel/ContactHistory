@@ -17,6 +17,7 @@ export async function selectContact(
     | 'previewRequest'
     | 'previewSequence'
     | 'recordNavigation'
+    | 'rememberContactsList'
     | 'selected'
     | 'selectedPhotoUrl'
     | 'showDetailMenu'
@@ -24,6 +25,7 @@ export async function selectContact(
   >,
   contact: Contact,
 ): Promise<void> {
+  this.rememberContactsList();
   const request = ++this.previewRequest;
   this.originalDetail = contact;
   this.previewSequence = null;
@@ -200,7 +202,14 @@ export async function previewContactRevision(
   >,
   entry: ContactHistoryEntry,
 ): Promise<void> {
-  if (!this.selected || !this.originalDetail || !entry.after || this.previewBusy) return;
+  if (
+    !this.selected ||
+    !this.originalDetail ||
+    !entry.after ||
+    this.previewBusy ||
+    this.detail?.version === entry.version
+  )
+    return;
   const request = ++this.previewRequest;
   const resourceName = this.originalDetail.resource_name;
   this.previewBusy = true;

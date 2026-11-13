@@ -1,6 +1,33 @@
 import { save, open } from '@tauri-apps/plugin-dialog';
 import { api, type Account } from '../../lib/ipc';
 import type { AppModel } from '../model.svelte';
+
+export async function refreshAccountHealth(
+  this: Pick<
+    AppModel,
+    'selected' | 'accountHealth' | 'accountHealthError' | 'accountHealthRequest' | 'connected'
+  >,
+): Promise<void> {
+  const request = ++this.accountHealthRequest;
+  const accountId = this.selected?.id;
+  if (!accountId) {
+    this.accountHealth = null;
+    this.accountHealthError = '';
+    this.connected = false;
+    return;
+  }
+  try {
+    const health = await api.health(accountId);
+    if (request !== this.accountHealthRequest || accountId !== this.selected?.id) return;
+    this.accountHealth = health;
+    this.connected = health.connected;
+    this.accountHealthError = '';
+  } catch {
+    if (request !== this.accountHealthRequest || accountId !== this.selected?.id) return;
+    this.accountHealthError = 'Unable to refresh capture status. Try again.';
+  }
+}
+
 export async function refreshAccounts(
   this: Pick<
     AppModel,
@@ -14,6 +41,7 @@ export async function refreshAccounts(
     | 'pageView'
     | 'selectAccount'
     | 'selected'
+    | 'refreshAccountHealth'
   >,
 ): Promise<void> {
   try {
@@ -30,6 +58,7 @@ export async function refreshAccounts(
       this.changes = [];
       this.groups = [];
       this.pageView = 'onboarding';
+      await this.refreshAccountHealth();
     }
   } catch (e) {
     this.error = String(e);
@@ -48,6 +77,9 @@ export async function selectAccount(
     | 'hasMoreChangelog'
     | 'loadingChangelog'
     | 'connected'
+    | 'accountHealth'
+    | 'accountHealthError'
+    | 'refreshAccountHealth'
     | 'detail'
     | 'due'
     | 'error'
@@ -67,6 +99,9 @@ export async function selectAccount(
   this.missingFields = [];
   this.error = '';
   this.selected = account;
+  this.accountHealth = null;
+  this.accountHealthError = '';
+  this.connected = false;
   this.changelogRequest++;
   this.changelogList = [];
   this.hasMoreChangelog = false;
@@ -85,7 +120,7 @@ export async function selectAccount(
     this.captures = await api.captures(account.id);
     this.capture = this.captures[0];
     this.due = await api.due(account.id);
-    this.connected = (await api.health(account.id)).connected;
+    await this.refreshAccountHealth();
     await this.refreshGroups();
     await this.refreshContacts();
     await this.refreshChanges();
@@ -158,18 +193,51 @@ export async function refreshContacts(
 }
 
 export async function backupSelected(
-  this: Pick<AppModel, 'captures' | 'error' | 'selected'>,
+  this: Pick<
+    AppModel,
+    | 'captures'
+    | 'error'
+    | 'selected'
+    | 'backupBusy'
+    | 'backupProgress'
+    | 'backupResult'
+    | 'archiveActionBusy'
+  >,
 ): Promise<void> {
-  if (!this.selected || this.captures.length === 0) return;
+  if (this.backupBusy || this.archiveActionBusy || !this.selected || this.captures.length === 0)
+    return;
+  const account = this.selected;
+  this.backupBusy = true;
   try {
     const destination = await save({
-      defaultPath: `contact-history-${this.selected.email}.contacthistory`,
+      title: 'Back up archive',
+      defaultPath: `contact-history-${account.email}-${new Date().toISOString().replace(/[:.]/g, '-')}.contacthistory`,
     });
     if (destination) {
-      await api.backupAccount(this.selected.id, destination);
+      this.error = '';
+      this.backupResult = null;
+      this.backupProgress = `Preparing backup for ${account.email}…`;
+      await api.backupAccount(account.id, destination, (message) => {
+        this.backupProgress = message;
+      });
+      this.backupResult = { path: destination, email: account.email };
     }
   } catch (e) {
-    this.error = String(e);
+    this.error = `Backup failed for ${account.email}: ${String(e)}`;
+  } finally {
+    this.backupBusy = false;
+    this.backupProgress = '';
+  }
+}
+
+export async function openBackupFolder(
+  this: Pick<AppModel, 'backupResult' | 'error'>,
+): Promise<void> {
+  if (!this.backupResult) return;
+  try {
+    await api.openBackupDir(this.backupResult.path);
+  } catch (e) {
+    this.error = `Unable to open backup folder: ${String(e)}`;
   }
 }
 

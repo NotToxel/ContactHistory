@@ -104,12 +104,16 @@ export function handleWindowClick(
     | 'showDownloadMenu'
     | 'showPhotoQualityMenu'
     | 'showSelectionMenu'
+    | 'showSnapshotDropdown'
+    | 'showSearchFilters'
   >,
   e: MouseEvent,
 ): void {
   const target = e.target as HTMLElement | null;
   if (!target) return;
+  if (!target.closest('.snapshot-dropdown-container')) this.showSnapshotDropdown = false;
   if (!target.closest('.topbar-search-container')) {
+    this.showSearchFilters = false;
     this.searchDropdownOpen = false;
   }
   if (!target.closest('.account-avatar-btn') && !target.closest('.account-menu')) {
@@ -124,5 +128,17 @@ export function handleWindowClick(
   }
   if (!target.closest('.selection-download-wrapper')) {
     this.showDownloadMenu = false;
+  }
+}
+
+export function handleSnapshotPointerDown(
+  this: Pick<AppModel, 'showSnapshotDropdown'>,
+  event: PointerEvent,
+): void {
+  if (
+    this.showSnapshotDropdown &&
+    !(event.target as Element | null)?.closest('.snapshot-dropdown-container')
+  ) {
+    this.showSnapshotDropdown = false;
   }
 }

@@ -14,7 +14,7 @@
 }
 
 .history-count-pill {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   background-color: var(--google-blue-surface);
   color: var(--google-blue);
@@ -84,7 +84,7 @@
   gap: 0;
   max-height: 480px;
   overflow-y: auto;
-  padding-right: 4px;
+  padding: 0 4px 0 24px;
   position: relative;
 }
 
@@ -92,11 +92,11 @@
 .history-log-timeline::before {
   content: '';
   position: absolute;
-  left: 14px;
-  top: 18px;
+  left: 7px;
+  top: 23px;
   bottom: 18px;
   width: 2px;
-  background: linear-gradient(to bottom, var(--google-blue) 0%, var(--google-border-subtle) 100%);
+  background: var(--google-border);
   border-radius: 2px;
   z-index: 0;
   pointer-events: none;
@@ -105,9 +105,8 @@
 .history-entry-card {
   background: var(--surface-base);
   border: 1px solid transparent;
-  border-left: 3px solid transparent;
   border-radius: 8px;
-  padding: 11px 12px 11px 38px;
+  padding: 12px;
   transition:
     border-color 0.15s,
     box-shadow 0.15s,
@@ -121,14 +120,13 @@
 .history-entry-card::before {
   content: '';
   position: absolute;
-  left: -21px;
-  top: 50%;
-  transform: translateY(-50%);
+  left: -22px;
+  top: 18px;
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--google-border);
-  border: 2px solid var(--surface-base);
+  background: var(--google-text-secondary);
+  border: 2px solid var(--google-surface);
   box-sizing: border-box;
   z-index: 2;
   transition:
@@ -143,21 +141,21 @@
 }
 
 .history-entry-card.is-current {
-  border-left: 3px solid var(--google-blue);
+  border-color: var(--google-blue);
   background: var(--google-blue-surface);
 }
 
 /* Active dot for current */
 .history-entry-card.is-current::before {
   background: var(--google-blue);
-  box-shadow: 0 0 0 3px var(--google-blue-surface);
 }
 
 .history-entry-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 5px;
 }
 
@@ -169,34 +167,40 @@
 }
 
 .history-version-badge {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--google-text);
   background: var(--google-surface);
   padding: 2px 7px;
   border-radius: 5px;
-  border: 1px solid var(--google-border-subtle);
+  border: 1px solid var(--google-border);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .history-entry-card.is-current .history-version-badge {
   background: var(--google-blue);
-  color: #fff;
+  color: var(--on-accent);
   border-color: var(--google-blue);
 }
 
 .history-entry-date {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--google-text-secondary);
   white-space: nowrap;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .history-entry-snapshot {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--google-text-secondary);
   background: var(--google-surface);
-  padding: 1px 5px;
+  padding: 2px 7px;
   border-radius: 3px;
-  border: 1px solid var(--google-border-subtle);
+  border: 1px solid var(--google-border);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .history-entry-badges {
@@ -211,11 +215,11 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 5px;
-  line-height: 1.3;
+  line-height: 1.5;
   letter-spacing: 0.01em;
 }
 
@@ -227,6 +231,10 @@
 .history-tag.modified {
   background: var(--google-blue-surface);
   color: var(--google-blue);
+}
+
+.history-entry-meta .history-tag.modified {
+  background: var(--surface-base);
 }
 
 .history-tag.deleted,
@@ -261,6 +269,11 @@
 .history-diff-toggle-btn:hover {
   background: var(--google-blue-surface);
   border-color: var(--google-blue);
+}
+
+.history-diff-toggle-btn:focus-visible {
+  outline: 2px solid var(--google-blue);
+  outline-offset: 2px;
 }
 
 .history-diff-content {

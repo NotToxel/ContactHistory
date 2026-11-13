@@ -75,11 +75,11 @@
 .detail-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  background-color: var(--surface-variant, rgba(0, 0, 0, 0.04));
-  border: 1px solid var(--google-border);
-  border-radius: 18px;
-  padding: 2px 4px;
+  gap: 4px;
+  background-color: var(--google-surface);
+  border: 1px solid var(--google-border-subtle);
+  border-radius: 24px;
+  padding: 3px;
   font-size: 12px;
   font-weight: 500;
   color: var(--google-text-secondary);
@@ -87,9 +87,9 @@
 }
 
 .detail-stepper .stepper-btn {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
   padding: 0;
   border-radius: 50%;
   display: inline-flex;
@@ -97,8 +97,32 @@
   justify-content: center;
   background: transparent;
   border: none;
-  color: var(--google-text);
+  color: var(--google-text-secondary);
   cursor: pointer;
+}
+
+.detail-stepper .stepper-btn:hover:not(:disabled) {
+  background-color: var(--google-blue-surface);
+  color: var(--google-blue);
+}
+
+.detail-stepper .stepper-btn:active:not(:disabled) {
+  background-color: var(--google-blue-pill);
+  color: var(--google-blue-container);
+}
+
+.detail-top-nav-left > .icon-btn {
+  background-color: var(--google-surface);
+}
+
+.detail-top-nav-left > .icon-btn:hover {
+  background-color: var(--google-blue-surface);
+  color: var(--google-blue);
+}
+
+.detail-top-nav-left > .icon-btn:active {
+  background-color: var(--google-blue-pill);
+  color: var(--google-blue-container);
 }
 
 .detail-stepper .stepper-btn:disabled {
@@ -108,20 +132,17 @@
 }
 
 .detail-stepper .stepper-btn .material-symbols-outlined {
-  font-size: 18px;
+  font-size: 20px;
 }
 
 .detail-stepper .stepper-counter {
-  padding: 0 4px;
+  min-width: 56px;
+  padding: 0 6px;
+  text-align: center;
   user-select: none;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
-}
-
-:root[data-theme='dark'] .detail-stepper {
-  background-color: rgba(255, 255, 255, 0.06);
-  border-color: var(--google-border);
+  font-size: 12px;
 }
 
 /* Container for small contact avatar + name next to back button */

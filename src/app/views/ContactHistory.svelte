@@ -83,7 +83,7 @@
               <span class="history-entry-date">{app.formatCaptureTime(entry.committed_at)}</span>
             </div>
 
-            {#if entry.after !== null && (entry.version !== app.detail.version || app.previewSequence !== entry.sequence)}
+            {#if entry.after !== null && !isCurrent}
               <button
                 type="button"
                 class="history-preview-btn"

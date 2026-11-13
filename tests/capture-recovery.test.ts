@@ -17,6 +17,7 @@ function context() {
     selectAccount: mock(async () => {}),
     refreshAccounts: mock(async () => {}),
     captureNow: mock(async () => {}),
+    refreshAccountHealth: mock(async () => {}),
   };
 }
 

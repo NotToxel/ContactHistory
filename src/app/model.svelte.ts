@@ -1,4 +1,5 @@
 import { DEFAULT_COLUMNS, DEFAULT_COLUMN_WIDTHS, SIDEBAR } from './layout';
+import { ArchiveSearchModel } from './archive-search.svelte';
 import { showToast } from './actions/notifications';
 import * as configuration from './configuration';
 import * as selectors from './selectors';
@@ -9,6 +10,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
   type Account,
+  type AccountHealth,
   type Capture,
   type Contact,
   type GroupRow,
@@ -46,6 +48,14 @@ import * as actions_keyboard from './actions/keyboard';
 import * as actions_context_menu from './actions/context-menu';
 /** Per-window reactive state. Feature actions live in actions/; rendering lives in views/. */
 export class AppModel {
+  archiveSearch = new ArchiveSearchModel();
+  showSearchFilters = $state(false);
+  openArchiveSearch = () => {
+    this.archiveSearch.initialize(this.selected?.id ?? null);
+    this.showSearchFilters = false;
+    this.searchDropdownOpen = false;
+    this.navigate('search');
+  };
   showToast = showToast.bind(this);
   toastTimeout: ReturnType<typeof setTimeout> | undefined;
   activeDragCleanup: (() => void) | undefined;
@@ -104,6 +114,7 @@ export class AppModel {
   winClose = actions_window.winClose.bind(this);
   onTopbarMouseDown = actions_window.onTopbarMouseDown.bind(this);
   currentNavigation = actions_navigation.currentNavigation.bind(this);
+  rememberContactsList = actions_navigation.rememberContactsList.bind(this);
   recordNavigation = actions_navigation.recordNavigation.bind(this);
   goBack = actions_navigation.goBack.bind(this);
   goForward = actions_navigation.goForward.bind(this);
@@ -112,6 +123,7 @@ export class AppModel {
   handleNativeNavigation = actions_navigation.handleNativeNavigation.bind(this);
   navigate = actions_navigation.navigate.bind(this);
   refreshAccounts = actions_accounts.refreshAccounts.bind(this);
+  refreshAccountHealth = actions_accounts.refreshAccountHealth.bind(this);
   selectAccount = actions_accounts.selectAccount.bind(this);
   refreshGroups = actions_accounts.refreshGroups.bind(this);
   refreshContacts = actions_accounts.refreshContacts.bind(this);
@@ -123,6 +135,7 @@ export class AppModel {
     actions_search_events.scrollActiveSearchResultIntoView.bind(this);
   onSearchKeyDown = actions_search_events.onSearchKeyDown.bind(this);
   handleWindowClick = actions_search_events.handleWindowClick.bind(this);
+  handleSnapshotPointerDown = actions_search_events.handleSnapshotPointerDown.bind(this);
   updateStickyState = actions_contact_history.updateStickyState.bind(this);
   refreshChanges = actions_changes.refreshChanges.bind(this);
   refreshChangesComparison = actions_changes.refreshChangesComparison.bind(this);
@@ -186,6 +199,7 @@ export class AppModel {
   downloadDetailPhoto = actions_photo_export.downloadDetailPhoto.bind(this);
   startPhotoExport = actions_photo_export.startPhotoExport.bind(this);
   backupSelected = actions_accounts.backupSelected.bind(this);
+  openBackupFolder = actions_accounts.openBackupFolder.bind(this);
   restoreLocal = actions_accounts.restoreLocal.bind(this);
   disconnectSelected = actions_accounts.disconnectSelected.bind(this);
   connectNewAccount = actions_accounts.connectNewAccount.bind(this);
@@ -283,6 +297,9 @@ export class AppModel {
   due: DueStatus | undefined = $state();
   scheduled = $state(false);
   connected = $state(false);
+  accountHealth = $state<AccountHealth | null>(null);
+  accountHealthError = $state('');
+  accountHealthRequest = 0;
   changes: Change[] = $state.raw([]);
   chosenChange: Change | undefined = $state();
   pageView: Page = $state('onboarding');
@@ -292,6 +309,9 @@ export class AppModel {
   restoringNavigation = false;
   navigationQueued = false;
   navigationRequest = 0;
+  contactsViewport: HTMLDivElement | undefined;
+  contactsViewportKey = '';
+  contactsListPosition = $state.raw({ key: '', top: 0, left: 0 });
   initializing = $state(true);
   hasData = $derived(Boolean(this.selected && this.captures.length > 0));
   dateInput = $state('');
@@ -299,6 +319,9 @@ export class AppModel {
   clientId = $state('');
   clientSecret = $state('');
   busy = $state(false);
+  backupBusy = $state(false);
+  backupProgress = $state('');
+  backupResult = $state<{ path: string; email: string } | null>(null);
   error = $state('');
   offset = $state(0);
   contactsRequest = 0;
@@ -371,6 +394,18 @@ export class AppModel {
   pointerOverSlot = $state<number | null>(null);
   nameSortField = $state<'first' | 'last'>('first');
   nameSortDirection = $state<'asc' | 'desc'>('asc');
+  contactsListKey = $derived(
+    JSON.stringify([
+      this.selected?.id,
+      this.capture?.sequence,
+      this.selectedGroups,
+      this.labelMatchMode,
+      this.missingFields,
+      this.missingFieldMode,
+      this.nameSortField,
+      this.nameSortDirection,
+    ]),
+  );
   showSortMenu = $state(false);
   groupMap = $derived(selectors.groupMap.call(this));
   activeGroups = $derived(selectors.activeGroups.call(this));

@@ -12,9 +12,14 @@ export function registerLifecycle(this: AppModel): void {
     window.addEventListener('keydown', this.handleGlobalKeyDown, options);
     window.addEventListener('keyup', this.handleGlobalKeyUp, options);
     window.addEventListener('blur', this.clearContactSelectionPreview, options);
+    window.addEventListener('focus', this.refreshAccountHealth, options);
     window.addEventListener('popstate', this.handlePopState, options);
     window.addEventListener('mouseup', this.handleNativeNavigation, options);
     window.addEventListener('click', this.handleWindowClick, options);
+    window.addEventListener('pointerdown', this.handleSnapshotPointerDown, {
+      ...options,
+      capture: true,
+    });
     window.addEventListener('contextmenu', this.handleGlobalContextMenu, options);
     window.addEventListener('resize', this.updateStickyState, options);
     this.colorScheme.addEventListener('change', this.syncSystemTheme, options);
@@ -46,6 +51,7 @@ export function registerLifecycle(this: AppModel): void {
     return () => {
       disposed = true;
       events.abort();
+      this.archiveSearch.cancel();
       stopObservingWindow();
       this.unlistenProgress?.();
       this.unlistenProgress = undefined;

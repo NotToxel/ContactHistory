@@ -97,7 +97,6 @@
   user-select: text;
 }
 .field-actions {
-  opacity: 1;
   flex-shrink: 0;
 }
 .history-item {
@@ -564,6 +563,24 @@
   font-size: 13px;
   line-height: 1.6;
   user-select: text;
+}
+.field-diff-values + .field-diff-values {
+  margin-top: 10px;
+}
+.field-diff-action {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.field-diff-action > div {
+  min-width: 0;
+}
+.field-diff-action .field-diff-action-icon {
+  flex: 0 0 auto;
+  font-size: 18px;
+  line-height: 20px;
+  margin: 0;
 }
 .raw-change-details {
   margin-top: 16px;

@@ -24,9 +24,18 @@ export function handleGlobalKeyDown(
     | 'showSelectionMenu'
     | 'showSettingsModal'
     | 'showSnapshotDropdown'
+    | 'showSearchFilters'
   >,
   event: KeyboardEvent,
 ): void {
+  // Dialogs and their portalled dropdowns own keyboard input while open.
+  // In particular, Escape must not also clear selection or exit a contact.
+  if (
+    event.defaultPrevented ||
+    this.showSettingsModal ||
+    document.querySelector('[aria-modal="true"]')
+  )
+    return;
   if (event.key === 'Shift') this.refreshContactSelectionPreview(true);
 
   const activeEl = document.activeElement as HTMLElement | null;
@@ -104,7 +113,7 @@ export function handleGlobalKeyDown(
   }
 
   // Contact detail view navigation (Left/Right arrow or J/K, Esc/Backspace to exit)
-  if (this.detail && !isInputActive) {
+  if (this.pageView === 'contacts' && this.detail && !isInputActive) {
     if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'j') {
       event.preventDefault();
       this.selectPreviousContact();
@@ -124,6 +133,10 @@ export function handleGlobalKeyDown(
   }
 
   if (event.key === 'Escape') {
+    if (this.showSearchFilters) {
+      this.showSearchFilters = false;
+      return;
+    }
     if (this.showAccountMenu || this.showSnapshotDropdown) {
       this.showAccountMenu = false;
       this.showSnapshotDropdown = false;
@@ -136,7 +149,7 @@ export function handleGlobalKeyDown(
       this.searchDropdownOpen = false;
       return;
     }
-    if (this.detail && !isInputActive) {
+    if (this.pageView === 'contacts' && this.detail && !isInputActive) {
       this.detail = undefined;
       this.recordNavigation();
       return;

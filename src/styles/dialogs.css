@@ -164,34 +164,168 @@
   flex: none;
 }
 
-/* Photos Modal (Google Contacts Authentic) */
+/* Shared photo viewer: fixed chrome, scrollable content, Material tabs. */
 .photos-dialog {
-  max-width: 540px;
-  width: 90%;
-  border-radius: 28px !important;
-  box-shadow: 0 16px 48px rgba(32, 33, 36, 0.28) !important;
+  width: calc(100% - 64px);
+  max-width: 920px;
+  height: min(780px, calc(100dvh - 64px));
+  max-height: calc(100dvh - 64px);
+  border-radius: 28px;
+  box-shadow: 0 16px 48px rgba(32, 33, 36, 0.28);
   background-color: var(--surface-base);
-  overflow: visible !important;
+  overflow: hidden;
 }
-
 .photos-modal-header {
-  border-bottom: none !important;
-  padding: 24px 28px 12px 28px;
+  flex: none;
+  align-items: flex-start;
+  border: none;
+  padding: 24px 24px 16px 28px;
 }
-
+.photos-modal-title-group {
+  min-width: 0;
+  padding-right: 16px;
+}
 .photos-modal-header .modal-title {
-  font-size: 22px;
+  font-size: 24px;
+  line-height: 32px;
   font-weight: 500;
   color: var(--google-text);
-  letter-spacing: -0.2px;
 }
-
+.photos-modal-title-group p {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--google-text-secondary);
+  overflow-wrap: anywhere;
+}
+.photos-modal-title-group p span {
+  margin: 0 4px;
+}
+.photos-modal-header .icon-btn {
+  flex: none;
+}
+.photos-view-switch {
+  flex: none;
+  display: flex;
+  gap: 24px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--google-border);
+}
+.photos-view-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  position: relative;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--google-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.photos-view-switch button .material-symbols-outlined {
+  font-size: 20px;
+}
+.photos-view-switch button:hover {
+  background: var(--google-surface-hover);
+}
+.photos-view-switch button[aria-selected='true'] {
+  color: var(--google-blue);
+}
+.photos-view-switch button[aria-selected='true']::after {
+  position: absolute;
+  content: '';
+  bottom: -1px;
+  left: 12px;
+  right: 12px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--google-blue);
+}
+.photos-view-switch button:focus-visible,
+.photos-history-link:focus-visible {
+  outline: 2px solid var(--google-blue);
+  outline-offset: -3px;
+}
 .photos-modal-body {
-  padding: 12px 28px 36px 28px;
+  flex: 1;
+  min-height: 0;
+  padding: 20px 28px 24px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--google-border) transparent;
   user-select: none;
-  overflow: visible;
 }
-
+.photos-modal-body:focus-visible {
+  outline: 2px solid var(--google-blue);
+  outline-offset: -4px;
+}
+.photos-modal-body > .photos-modal-grid,
+.photos-modal-body > .photos-empty-state {
+  min-height: 100%;
+  align-content: center;
+}
+.photos-empty-icon {
+  color: var(--google-text-secondary);
+  background: var(--google-surface);
+  border-radius: 50%;
+  padding: 24px;
+  font-size: 40px;
+  margin-bottom: 20px;
+}
+.photos-empty-state h3 {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--google-text);
+}
+.photos-history-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-top: 20px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 20px;
+  color: var(--google-blue);
+  background: var(--google-blue-surface);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.photos-history-link:hover {
+  background: var(--google-blue-pill);
+}
+@media (max-width: 640px) {
+  .photos-dialog {
+    width: calc(100% - 24px);
+    height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px);
+    border-radius: 20px;
+  }
+  .photos-modal-header {
+    padding: 16px 16px 12px 20px;
+  }
+  .photos-view-switch {
+    padding: 0 12px;
+    gap: 4px;
+  }
+  .photos-view-switch button {
+    flex: 1;
+    padding: 0 8px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .photos-modal-body {
+    padding: 16px 20px;
+  }
+}
 .photos-modal-grid {
   display: flex;
   align-items: flex-start;
@@ -255,6 +389,13 @@
 
 /* Info icon next to Google profile photo label */
 .photo-info-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   font-size: 18px;
   color: var(--google-text-secondary);
   cursor: pointer;
@@ -266,6 +407,12 @@
 
 .photo-info-icon:hover {
   color: var(--google-text);
+  background: var(--google-surface-hover);
+}
+
+.photo-info-icon:focus-visible {
+  outline: 2px solid var(--google-blue);
+  outline-offset: 2px;
 }
 
 /* Popover tooltip rendered inside the fixed overlay — never clipped */

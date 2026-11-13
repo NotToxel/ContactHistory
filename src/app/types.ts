@@ -2,7 +2,7 @@ import { type MissingField } from '../lib/missing-fields';
 import { type Capture, type Contact, type ChangelogEntry } from '../lib/ipc';
 export type ContactScope = { value: string; label: string; contacts: Contact[] };
 
-export type Page = 'contacts' | 'changes' | 'settings' | 'onboarding';
+export type Page = 'contacts' | 'changes' | 'search' | 'map' | 'settings' | 'onboarding';
 
 export type ColumnKey =
   | 'name'
@@ -35,6 +35,9 @@ export type NavigationEntry = {
   changesTab: 'comparison' | 'changelog';
   compareBase: number | null;
   compareTarget: number | null;
+  search?: string;
+  listTop?: number;
+  listLeft?: number;
 };
 
 export interface ContactLabelItem {

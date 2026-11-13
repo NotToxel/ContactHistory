@@ -1,10 +1,32 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import ContactsTableHeader from './ContactsTableHeader.svelte';
   import ContactsToolbar from './ContactsToolbar.svelte';
   import WindowedContactRows from './WindowedContactRows.svelte';
   import type { AppModel } from '../model.svelte';
   let { app }: { app: AppModel } = $props();
   let viewport = $state<HTMLDivElement>();
+  $effect(() => {
+    const element = viewport;
+    const key = app.contactsListKey;
+    const position = app.contactsListPosition;
+    if (!element) return;
+    app.contactsViewport = element;
+    app.contactsViewportKey = key;
+    if (position.key !== key) {
+      app.contactsListPosition = { key, top: 0, left: 0 };
+    }
+    let disposed = false;
+    void tick().then(() => {
+      if (disposed) return;
+      element.scrollTop = position.key === key ? position.top : 0;
+      element.scrollLeft = position.key === key ? position.left : 0;
+    });
+    return () => {
+      disposed = true;
+      if (app.contactsViewport === element) app.contactsViewport = undefined;
+    };
+  });
 </script>
 
 <!-- Main Contacts Table List View (Screenshots 1 & 3) -->

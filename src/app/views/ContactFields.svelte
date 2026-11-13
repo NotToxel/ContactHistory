@@ -1,16 +1,69 @@
 <script lang="ts">
   import ContactHistory from './ContactHistory.svelte';
+  import FieldHistoryDialog from './FieldHistoryDialog.svelte';
+  import type { HistoryField } from '../../lib/field-history';
   import { api } from '../../lib/ipc';
   import type { AppModel } from '../model.svelte';
   let { app }: { app: AppModel } = $props();
+  let showFieldHistory = $state(false);
+  let historyField = $state<HistoryField>('addresses');
+  let historyIdentity = $state('');
+  let historyTrigger = $state<HTMLElement | null>(null);
+  function exploreField(field: HistoryField, trigger?: HTMLElement) {
+    if (showFieldHistory && historyTrigger === trigger) {
+      closeFieldHistory();
+      return;
+    }
+    historyTrigger = trigger ?? null;
+    historyField = field;
+    historyIdentity = `${app.selected?.id}:${app.detail?.resource_name}`;
+    showFieldHistory = true;
+  }
+  function closeFieldHistory() {
+    const restoreFocus =
+      document.activeElement === document.body ||
+      !!document.getElementById('field-history-panel')?.contains(document.activeElement);
+    showFieldHistory = false;
+    if (restoreFocus) queueMicrotask(() => historyTrigger?.focus({ preventScroll: true }));
+  }
+  $effect(() => {
+    if (`${app.selected?.id}:${app.detail?.resource_name}` !== historyIdentity)
+      showFieldHistory = false;
+  });
 </script>
+
+{#snippet historyButton(field: HistoryField, label: string, row = 0)}
+  <button
+    type="button"
+    class="field-copy-btn field-history-btn"
+    aria-label="Show {label.toLowerCase()} history"
+    title="Show {label.toLowerCase()} history"
+    aria-controls="field-history-panel"
+    aria-haspopup="dialog"
+    aria-expanded={showFieldHistory && historyTrigger?.dataset.historyRow === `${field}-${row}`}
+    data-history-row={`${field}-${row}`}
+    onclick={(e) => exploreField(field, e.currentTarget)}
+  >
+    <span class="material-symbols-outlined">history</span>
+  </button>
+{/snippet}
 
 {#if app.detail}
   <div class="detail-cards-grid">
     <!-- Left Column: Contact Details + Relocated Archive Snapshot -->
     <div class="detail-column-left">
       <div class="detail-card">
-        <h2 class="card-title">Contact details</h2>
+        <div class="field-details-heading">
+          <h2 class="card-title">Contact details</h2>
+        </div>
+        {#if showFieldHistory}
+          <FieldHistoryDialog
+            {app}
+            field={historyField}
+            anchor={historyTrigger}
+            onclose={closeFieldHistory}
+          />
+        {/if}
         <div class="field-list">
           {#each app.getAllEmails(app.detail.payload) as email, idx}
             <div class="field-item" data-context="email" data-email-value={email.value}>
@@ -33,6 +86,7 @@
                   >
                     <span class="material-symbols-outlined">content_copy</span>
                   </button>
+                  {@render historyButton('emailAddresses', 'Email', idx)}
                   {#if app.copiedFieldKey === `email-${idx}`}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -65,6 +119,7 @@
                   >
                     <span class="material-symbols-outlined">content_copy</span>
                   </button>
+                  {@render historyButton('phoneNumbers', 'Phone number', idx)}
                   {#if app.copiedFieldKey === `phone-${idx}`}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -93,6 +148,7 @@
                   >
                     <span class="material-symbols-outlined">content_copy</span>
                   </button>
+                  {@render historyButton('birthdays', 'Birthday')}
                   {#if app.copiedFieldKey === 'birthday'}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -121,6 +177,7 @@
                   >
                     <span class="material-symbols-outlined">content_copy</span>
                   </button>
+                  {@render historyButton('nicknames', 'Nickname')}
                   {#if app.copiedFieldKey === 'nickname'}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -154,6 +211,7 @@
                   >
                     <span class="material-symbols-outlined">content_copy</span>
                   </button>
+                  {@render historyButton('organizations', 'Job information')}
                   {#if app.copiedFieldKey === 'org'}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -231,6 +289,7 @@
                   >
                     <span class="material-symbols-outlined">open_in_new</span>
                   </button>
+                  {@render historyButton('addresses', 'Address', idx)}
                   {#if app.copiedFieldKey === `address-${idx}`}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -259,6 +318,7 @@
                   >
                     <span class="material-symbols-outlined">content_copy</span>
                   </button>
+                  {@render historyButton('biographies', 'Notes')}
                   {#if app.copiedFieldKey === 'notes'}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -291,6 +351,7 @@
                   >
                     <span class="material-symbols-outlined">content_copy</span>
                   </button>
+                  {@render historyButton('events', 'Date', idx)}
                   {#if app.copiedFieldKey === `event-${idx}`}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -323,6 +384,7 @@
                   >
                     <span class="material-symbols-outlined">content_copy</span>
                   </button>
+                  {@render historyButton('relations', 'Related person', idx)}
                   {#if app.copiedFieldKey === `rel-${idx}`}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -371,6 +433,7 @@
                   >
                     <span class="material-symbols-outlined">open_in_new</span>
                   </button>
+                  {@render historyButton('urls', 'Website', idx)}
                   {#if app.copiedFieldKey === `url-${idx}`}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>
@@ -403,6 +466,7 @@
                   >
                     <span class="material-symbols-outlined">content_copy</span>
                   </button>
+                  {@render historyButton('userDefined', 'Custom field', idx)}
                   {#if app.copiedFieldKey === `ud-${idx}`}
                     <div class="copy-popup-badge">
                       <span class="material-symbols-outlined" style="font-size: 13px;">check</span>

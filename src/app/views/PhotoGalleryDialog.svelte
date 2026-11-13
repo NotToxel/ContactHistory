@@ -1,8 +1,33 @@
 <script lang="ts">
   import { getContactPhotos } from '../../lib/photos';
+  import PhotoTimeMachine from './PhotoTimeMachine.svelte';
 
   import type { AppModel } from '../model.svelte';
   let { app }: { app: AppModel } = $props();
+  let photoView = $state<'snapshot' | 'history'>('snapshot');
+
+  function navigateTabs(event: KeyboardEvent) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    app.photoInfoTooltip = null;
+    photoView =
+      event.key === 'Home'
+        ? 'snapshot'
+        : event.key === 'End'
+          ? 'history'
+          : photoView === 'snapshot'
+            ? 'history'
+            : 'snapshot';
+    const tabs = event.currentTarget as HTMLElement;
+    (tabs.querySelector(`[aria-controls="photos-${photoView}-panel"]`) as HTMLElement)?.focus();
+  }
+
+  $effect(() => {
+    void app.showPhotosModal;
+    void app.detail?.resource_name;
+    photoView = 'snapshot';
+  });
 </script>
 
 {#if app.showPhotosModal && app.detail}
@@ -29,7 +54,15 @@
   >
     <div class="modal-dialog photos-dialog" role="document">
       <div class="modal-header photos-modal-header">
-        <h2 class="modal-title" id="photos-modal-title">Photos</h2>
+        <div class="photos-modal-title-group">
+          <h2 class="modal-title" id="photos-modal-title">Photos</h2>
+          <p>
+            {app.getDisplayName(app.detail)} <span aria-hidden="true">·</span>
+            {photoView === 'snapshot'
+              ? `Snapshot #${app.capture?.sequence ?? '—'}`
+              : 'All captured snapshots'}
+          </p>
+        </div>
         <button
           class="icon-btn"
           aria-label="Close photos dialog"
@@ -41,16 +74,62 @@
           <span class="material-symbols-outlined">close</span>
         </button>
       </div>
-      <div class="modal-body photos-modal-body">
-        {#if contactPhotos.length === 0}
+      <div
+        class="photos-view-switch"
+        role="tablist"
+        tabindex="-1"
+        aria-label="Photo view"
+        onkeydown={navigateTabs}
+      >
+        <button
+          type="button"
+          role="tab"
+          id="photos-snapshot-tab"
+          aria-controls="photos-snapshot-panel"
+          aria-selected={photoView === 'snapshot'}
+          tabindex={photoView === 'snapshot' ? 0 : -1}
+          onclick={() => {
+            photoView = 'snapshot';
+            app.photoInfoTooltip = null;
+          }}
+          ><span class="material-symbols-outlined" aria-hidden="true">photo</span>Selected snapshot</button
+        >
+        <button
+          type="button"
+          role="tab"
+          id="photos-history-tab"
+          aria-controls="photos-history-panel"
+          aria-selected={photoView === 'history'}
+          tabindex={photoView === 'history' ? 0 : -1}
+          onclick={() => {
+            photoView = 'history';
+            app.photoInfoTooltip = null;
+          }}
+          ><span class="material-symbols-outlined" aria-hidden="true">history</span>Photo time
+          machine</button
+        >
+      </div>
+      <div
+        class="modal-body photos-modal-body"
+        role="tabpanel"
+        id="photos-{photoView}-panel"
+        aria-labelledby="photos-{photoView}-tab"
+        tabindex="0"
+      >
+        {#if photoView === 'history'}
+          <PhotoTimeMachine {app} />
+        {:else if contactPhotos.length === 0}
           <div class="photos-empty-state">
-            <div
-              class="photo-circle empty-avatar"
-              style="background-color: {app.getAvatarColor(app.getDisplayName(app.detail))};"
+            <span class="material-symbols-outlined photos-empty-icon" aria-hidden="true"
+              >no_photography</span
             >
-              <span>{app.getInitials(app.getDisplayName(app.detail))}</span>
-            </div>
-            <p class="photos-empty-text">No photos held for this contact.</p>
+            <h3>No photo in this snapshot</h3>
+            <p class="photos-empty-text">Earlier snapshots may still have a photo.</p>
+            <button class="photos-history-link" onclick={() => (photoView = 'history')}
+              >Explore photo history<span class="material-symbols-outlined" aria-hidden="true"
+                >arrow_forward</span
+              ></button
+            >
           </div>
         {:else}
           <div class="photos-modal-grid">
@@ -72,11 +151,18 @@
                     {@const infoText = photo.sourceEmail
                       ? `This profile picture comes from the account for: ${photo.sourceEmail}`
                       : 'This profile picture comes from a linked Google Account'}
-                    <span
+                    <button
+                      type="button"
                       class="photo-info-icon material-symbols-outlined"
-                      role="button"
-                      tabindex="0"
                       aria-label={infoText}
+                      onclick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        app.photoInfoTooltip = {
+                          text: infoText,
+                          x: rect.left + rect.width / 2,
+                          y: rect.top - 10,
+                        };
+                      }}
                       onmouseenter={(e) => {
                         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                         app.photoInfoTooltip = {
@@ -98,7 +184,7 @@
                       }}
                       onblur={() => {
                         app.photoInfoTooltip = null;
-                      }}>info</span
+                      }}>info</button
                     >
                   {/if}
                 </div>

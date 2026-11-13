@@ -37,6 +37,18 @@
 
     <!-- Main Navigation Items -->
     <div class="sidebar-section">
+      <button class="nav-item" class:active={app.pageView === 'map'} onclick={() => app.navigate('map')}>
+        <span class="material-symbols-outlined nav-icon">map</span>
+        <span class="nav-label">Contacts on a map</span>
+      </button>
+      <button
+        class="nav-item"
+        class:active={app.pageView === 'search'}
+        onclick={app.openArchiveSearch}
+      >
+        <span class="material-symbols-outlined nav-icon">manage_search</span>
+        <span class="nav-label">Archive search</span>
+      </button>
       <button
         class="nav-item"
         class:active={app.pageView === 'contacts' && app.selectedGroups.length === 0 && !app.detail}
@@ -107,13 +119,19 @@
       <button
         class="nav-item"
         onclick={app.backupSelected}
-        disabled={!app.selected || app.captures.length === 0}
+        disabled={app.backupBusy ||
+          app.archiveActionBusy ||
+          !app.selected ||
+          app.captures.length === 0}
+        aria-busy={app.backupBusy}
         title={!app.selected || app.captures.length === 0
           ? 'No archive data to back up'
           : 'Backup archive'}
       >
-        <span class="material-symbols-outlined nav-icon">archive</span>
-        <span class="nav-label">Backup archive</span>
+        <span class="material-symbols-outlined nav-icon" class:spin={app.backupBusy}>
+          {app.backupBusy ? 'sync' : 'archive'}</span
+        >
+        <span class="nav-label">{app.backupBusy ? 'Backing up…' : 'Backup archive'}</span>
       </button>
       <button class="nav-item" onclick={app.restoreLocal}>
         <span class="material-symbols-outlined nav-icon">unarchive</span>
