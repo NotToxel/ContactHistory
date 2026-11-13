@@ -53,7 +53,7 @@
 
 ## Why Contact History?
 
-Google Contacts syncs in real-time, but it provides **no revision history, point-in-time snapshots, or audit trails**. When contacts are silently deleted, overwritten by third-party sync apps, or merged incorrectly, Google offers only a blunt 30-day "Undo" that rewrites your entire address book.
+Google Contacts offers per-contact history and a 30-day bulk "Undo". Contact History adds an independent local archive with point-in-time snapshots, detailed comparisons, original photo preservation, and portable exports that remain available offline.
 
 **Contact History gives you total control:**
 - **Immutable History**: Every capture is permanently preserved in a local SQLite database per account.
@@ -64,6 +64,12 @@ Google Contacts syncs in real-time, but it provides **no revision history, point
 ---
 
 ## Key Features
+
+- **Contacts on a map** — Historical faces, home/work/custom address filters, label colours, clustering, nearby exploration, snapshot playback, and address-change trails. Saved pins and a world outline work offline; street tiles and individual address lookup are explicit online actions.
+- **Photo time machine & field history** — Scrub through archived photos, compare versions, present a slideshow, and inspect past field values with observation dates.
+- **Truthful capture status** — See the last successful Google check separately from the last snapshot containing a change.
+
+See [History explorers](docs/HISTORY_EXPLORERS.md) for controls, provider choices, data handling, and limitations.
 
 - **🔒 True Read-Only Security** — Connects via OAuth 2.0 PKCE (`contacts.readonly`). Refresh tokens are encrypted in Windows Credential Manager. Zero external telemetry.
 - **⏱️ Point-in-Time Snapshots** — Full initial scan followed by delta syncs. Time-travel to any historical capture sequence.
@@ -175,7 +181,7 @@ bun run native import-fixture tests\fixtures\capture-2.json fixture-demo demo@ex
 
 ### Data Privacy & Security Notice
 > [!IMPORTANT]
-> - All contact data, snapshots, profile photos, and credentials reside **exclusively on your local machine**.
+> - Archived contact data, snapshots, profile photos, and credentials are stored **on your local machine**. Optional street maps request tiles for viewed areas; explicit address lookup sends the selected address to the configured provider. Contact names and photo bytes are not included in map-provider requests.
 > - The application does **NOT** transmit telemetry, error reports, or contact records to any third-party server or developer endpoint.
 > - The application operates strictly with **read-only** Google API permissions (`contacts.readonly`). It does not have technical permission to create, edit, or delete contacts in your Google account.
 > - Users are solely responsible for protecting their local backup files (`.contacthistory`) and safeguarding their device access.
