@@ -26,19 +26,73 @@ const profile = mkdtempSync(join(tmpdir(), 'contact-history-perf-'));
 const portProbe = Bun.serve({ port: 0, fetch: () => new Response('') });
 const nativePort = portProbe.port;
 portProbe.stop();
+const fixturePhoto = await Bun.file(
+  join(process.cwd(), 'src/assets/contact-history.png'),
+).arrayBuffer();
+const fixturePhotoHash = Buffer.from(await crypto.subtle.digest('SHA-256', fixturePhoto)).toString(
+  'hex',
+);
 if (native) {
   for (const name of ['capture-1', 'capture-2']) {
+    let fixturePath = join(process.cwd(), `tests/fixtures/${name}.json`);
+    if (process.env.PERF_BACKUP === '1') {
+      const scan = await Bun.file(fixturePath).json();
+      const current = name === 'capture-2';
+      const photoUrl = 'https://fixture.example.test/contacts/photo.png';
+      scan.contacts[0].photos = [{ url: photoUrl, default: false }];
+      scan.media = [
+        {
+          resource_name: scan.contacts[0].resourceName,
+          source_url: photoUrl,
+          status: 'available',
+          sha256: fixturePhotoHash,
+          mime: 'image/png',
+          byte_length: fixturePhoto.byteLength,
+          retrieved_at: '2026-11-01T12:00:00Z',
+        },
+      ];
+      scan.contacts[0].memberships = [
+        {
+          contactGroupMembership: {
+            contactGroupResourceName: `contactGroups/${current ? 'work' : 'friends'}`,
+          },
+        },
+      ];
+      scan.contacts[0].emailAddresses = [
+        { value: 'ada@example.test', type: current ? 'work' : 'home' },
+        { value: current ? 'new@example.test' : 'old@example.test', type: 'work' },
+      ];
+      scan.groups.push(
+        { resourceName: 'contactGroups/friends', name: 'Friends', groupType: 'USER_CONTACT_GROUP' },
+        { resourceName: 'contactGroups/work', name: 'Colleagues', groupType: 'USER_CONTACT_GROUP' },
+      );
+      fixturePath = join(profile, `${name}.json`);
+      await Bun.write(fixturePath, JSON.stringify(scan));
+    }
     const seed = Bun.spawnSync(
       [
         join(process.cwd(), 'src-tauri/target/debug/contact-history.exe'),
         'import-fixture',
-        join(process.cwd(), `tests/fixtures/${name}.json`),
+        fixturePath,
         'perf',
         'performance@example.test',
       ],
       { env: { ...process.env, APPDATA: profile }, windowsHide: true },
     );
     if (seed.exitCode !== 0) throw Error(`Native fixture import failed: ${seed.stderr.toString()}`);
+    if (process.env.PERF_BACKUP === '1') {
+      const accounts = await Bun.file(join(profile, 'ContactHistory/accounts.json')).json();
+      await Bun.write(
+        join(
+          profile,
+          'ContactHistory/accounts',
+          accounts[0].id,
+          'media',
+          `${fixturePhotoHash}.png`,
+        ),
+        fixturePhoto,
+      );
+    }
   }
 }
 const proc = spawn(
@@ -130,6 +184,25 @@ function fixture(count: number, revisions: number) {
           case 'due_status': return {due:false,next_due_at:null};
           case 'get_schedule_config': return {enabled:false,interval_days:7,time_of_day:'09:00',run_at_logon:false,run_daily:false};
           case 'win_is_maximized': return false;
+          case 'cancel_archive_search': return null;
+          case 'search_archive': {
+            const stale=args.query.text==='slow';
+            await new Promise(r=>setTimeout(r,stale?450:80));
+            return {offset:args.offset,has_more:args.query.text==='more'&&args.offset===0,hits:[{account_id:'perf',account_email:'performance@example.test',
+              resource_name:'people/'+args.offset,display_name:stale?'Stale search result':args.offset?'Additional archive contact':'Matching archive contact',sequence:1,
+              committed_at:'2026-11-01T12:00:00Z',version:1,kind:'changed',current:false,deleted:false,
+              reasons:['Matched email · old@example.test'],fields:{email:['old@example.test'],label:['Test label']},
+              before:{emailAddresses:[{value:'old@example.test'}]},after:{emailAddresses:[{value:'new@example.test'}]},labels:{}}]};
+          }
+          case 'plugin:dialog|save': return 'C:/Backups/performance.contacthistory';
+          case 'backup_account':
+            window.__lastBackupAccount=args.accountId;
+            args.onProgress.onmessage('Checking archive integrity…');
+            await new Promise(r=>setTimeout(r,120));
+            args.onProgress.onmessage('Copying photos: 2 of 3');
+            await new Promise(r=>setTimeout(r,120));
+            return null;
+          case 'open_backup_dir': window.__openedBackupPath=args.path; return null;
           case 'plugin:event|listen': return 1;
           default: return null;
         }
@@ -150,7 +223,10 @@ try {
           await fetch(`http://127.0.0.1:${nativePort}/json/list`)
         ).json()) as any[];
         target = targets.find(
-          (t) => t.type === 'page' && t.url.startsWith('http://localhost:1420'),
+          (t) =>
+            t.type === 'page' &&
+            (t.url.startsWith('http://localhost:1420') ||
+              t.url.startsWith('http://tauri.localhost')),
         );
         if (target) break;
       } catch {}
@@ -178,6 +254,16 @@ try {
     }
   };
   await call('Page.enable');
+  const nativeErrors: unknown[] = [];
+  if (native) {
+    await call('Runtime.enable');
+    await call('Network.enable');
+    ws.addEventListener('message', (event) => {
+      const m = JSON.parse(String(event.data));
+      if (m.method === 'Runtime.exceptionThrown' || m.method === 'Network.loadingFailed')
+        nativeErrors.push(m.params);
+    });
+  }
   if (native) await Bun.sleep(300);
   const results = [];
   if (native) {
@@ -186,7 +272,156 @@ try {
       await Bun.sleep(100);
     }
     if (!(await evaluate(`!!document.querySelector('.contact-row')`)))
-      throw Error('Native fixture did not load');
+      throw Error(
+        'Native fixture did not load: ' +
+          (await evaluate(`document.body.innerText.slice(0,1500)`)) +
+          JSON.stringify(nativeErrors),
+      );
+    if (process.env.PERF_ARCHIVE_SEARCH === '1') {
+      await evaluate(
+        `([...document.querySelectorAll('.nav-item')].find(e=>e.querySelector('.nav-label')?.textContent.trim()==='Archive search')).click()`,
+      );
+      await evaluate(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))`);
+      if (process.env.PERF_SCREENSHOT === '1') {
+        mkdirSync('.smoke', { recursive: true });
+        const shot = await call('Page.captureScreenshot', { format: 'png' });
+        writeFileSync('.smoke/archive-search-form-native.png', Buffer.from(shot.data, 'base64'));
+      }
+      const archiveUI = await evaluate(`(async()=>{
+        const paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const clickText=(selector,text)=>{const el=[...document.querySelectorAll(selector)].find(e=>{const copy=e.cloneNode(true);copy.querySelectorAll('.material-symbols-outlined').forEach(n=>n.remove());return copy.textContent.trim()===text;});if(!el)throw Error('Missing '+text);el.click();};
+        const set=(selector,value)=>{const el=document.querySelector(selector);if(!el)throw Error('Missing '+selector);el.value=value;el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));};
+        const wait=async()=>{for(let i=0;i<200;i++){await paint();if(!document.querySelector('.archive-search-actions button[type="submit"]')?.disabled)return;}throw Error('Archive search did not finish');};
+        clickText('.nav-item','Archive search');await paint();
+        if(!document.querySelector('.archive-search-page'))throw Error('Archive search page missing');
+        set('[aria-label="Archive search keywords"]','old@example.test');
+        clickText('.archive-search-actions button','Search archive');await wait();
+        if(document.querySelectorAll('.archive-result').length)throw Error('Latest snapshot incorrectly matched an old email');
+        document.querySelector('.archive-filter-toggle').click();await paint();
+        set('[aria-label="Archive search scope"]','history');
+        clickText('.archive-search-actions button','Search archive');await wait();
+        if(document.querySelectorAll('.archive-result').length!==1)throw Error('Historical email not found');
+        document.querySelector('.archive-result').click();await paint();
+        if(!document.querySelector('.archive-result-preview').textContent.includes('old@example.test'))throw Error('Archived preview missing actual match');
+        if(!document.querySelector('.snapshot-chip').textContent.includes('Snapshot #2'))throw Error('Search changed the main snapshot');
+        clickText('.archive-search-actions button','Clear search');await paint();
+        document.querySelector('.archive-mode button:nth-child(2)').click();
+        await paint();
+        set('[aria-label="Archive search scope"]','history');set('[aria-label="Changed field"]','email');set('[aria-label="Change type"]','changed');
+        document.querySelector('.archive-add-rule').click();await paint();
+        set('[aria-label="Value for rule 1"]','old@example.test');set('[aria-label="Value side for rule 1"]','before');
+        clickText('.archive-search-actions button','Search archive');await wait();
+        if(document.querySelectorAll('.archive-result').length!==1)throw Error('Before-value change search failed');
+        document.querySelector('.archive-result').click();await paint();
+        const details=document.querySelector('.archive-result-preview').textContent;
+        if(!details.includes('old@example.test')||!details.includes('new@example.test'))throw Error('Change preview lacks before/after values');
+        document.querySelector('[aria-label="Search filters"]').click();await paint();
+        set('.search-filter-popover select','history');set('.search-filter-popover [aria-label="Value for rule 1"]','old@example.test');
+        clickText('.search-filter-popover button','Search');await wait();
+        if(document.querySelector('.search-filter-popover')||document.querySelectorAll('.archive-result').length!==1)throw Error('Quick filters did not run an archive search');
+        document.querySelector('.archive-result').click();await paint();
+        const page=document.querySelector('.archive-search-page');
+        if(page.scrollWidth>page.clientWidth+1)throw Error('Archive search overflows the workspace');
+        if(!document.querySelector('.archive-result-preview mark'))throw Error('Matching text was not highlighted');
+        const avatar=document.querySelector('.archive-preview-avatar img');
+        if(!avatar?.src.startsWith('data:image/png')||!avatar.complete||!avatar.naturalWidth)throw Error('Archived profile photo did not render');
+        const preview=document.querySelector('.archive-result-preview');
+        if(getComputedStyle(preview).overflowY!=='visible')throw Error('Preview still has an independent scroll area');
+        preview.querySelector('.archive-inspect-data').click();await paint();
+        const data=document.querySelector('[aria-labelledby="archive-data-title"]');
+        if(!data||getComputedStyle(data.querySelector('.cpv-content')).overflowY!=='visible')throw Error('Archived data is still nested inside a scrolling preview');
+        document.querySelector('[aria-label="Close archived data"]').click();await paint();
+        if(!document.querySelector('[id="archive-search-conditions"]').hidden)throw Error('Successful search did not collapse filters');
+        return {archiveCurrentAndHistoricalSearch:true,changeValueSearch:true,quickFiltersWork:true,mainSnapshotPreserved:true,searchLayoutVerified:true};
+      })()`);
+      results.push(archiveUI);
+      if (process.env.PERF_SCREENSHOT === '1') {
+        mkdirSync('.smoke', { recursive: true });
+        const shot = await call('Page.captureScreenshot', { format: 'png' });
+        writeFileSync('.smoke/archive-search-native.png', Buffer.from(shot.data, 'base64'));
+        await evaluate(
+          `document.querySelector('.archive-inspect-data').click();new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))`,
+        );
+        const raw = await call('Page.captureScreenshot', { format: 'png' });
+        writeFileSync('.smoke/archive-search-data-native.png', Buffer.from(raw.data, 'base64'));
+        await evaluate(`document.querySelector('[aria-label="Close archived data"]').click()`);
+        await evaluate(
+          `document.querySelector('[aria-label="Search filters"]').click();new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))`,
+        );
+        const quick = await call('Page.captureScreenshot', { format: 'png' });
+        writeFileSync('.smoke/archive-search-quick-native.png', Buffer.from(quick.data, 'base64'));
+        await evaluate(`document.querySelector('[aria-label="Close search filters"]').click()`);
+        await evaluate(`(async()=>{
+          const paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          const set=(selector,value)=>{const el=document.querySelector(selector);el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
+          [...document.querySelectorAll('.archive-search-actions button')].find(e=>e.textContent.includes('Clear search')).click();await paint();
+          document.querySelector('.archive-mode button:nth-child(2)').click();await paint();
+          set('[aria-label="Archive search scope"]','history');set('[aria-label="Changed field"]','email');set('[aria-label="Change type"]','changed');
+          document.querySelector('.archive-search-actions button[type="submit"]').click();
+          for(let i=0;i<100&&!document.querySelector('.archive-result');i++)await paint();
+          document.querySelector('.archive-result').click();await paint();
+        })()`);
+        const changes = await call('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(
+          '.smoke/archive-search-changes-native.png',
+          Buffer.from(changes.data, 'base64'),
+        );
+        await evaluate(
+          `document.querySelector('.archive-back-results').click();new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>{document.querySelector('.archive-search-page').scrollTop=0;r();})))`,
+        );
+        const rows = await call('Page.captureScreenshot', { format: 'png' });
+        writeFileSync('.smoke/archive-search-results-native.png', Buffer.from(rows.data, 'base64'));
+      }
+      await evaluate(
+        `([...document.querySelectorAll('.nav-item')].find(e=>e.textContent.trim().startsWith('personContacts'))||[...document.querySelectorAll('.nav-item')].find(e=>e.textContent.includes('Contacts'))).click()`,
+      );
+    }
+    if (process.env.PERF_BACKUP === '1') {
+      const destination = join(profile, 'verified.contacthistory');
+      const progress = await evaluate(`(async () => {
+        const invoke=(cmd,args)=>window.__TAURI_INTERNALS__.invoke(cmd,args);
+        const accounts = await invoke('list_accounts');
+        const stages=[];
+        const messages=[];
+        const callback=window.__TAURI_INTERNALS__.transformCallback(raw=>{if(!('end' in raw)){messages[raw.index]=raw.message;stages.splice(0,stages.length,...messages.filter(x=>x!==undefined));}});
+        const onProgress='__CHANNEL__:'+callback;
+        await invoke('backup_account',{accountId:accounts[0].id,destination:${JSON.stringify(destination)},onProgress});
+        window.__TAURI_INTERNALS__.unregisterCallback(callback);
+        if(!stages.includes('Copying contact history…') || !stages.includes('Finishing backup…'))
+          throw Error('Backup progress did not reach the desktop frontend');
+        return stages;
+      })()`);
+      if (!existsSync(join(destination, 'manifest.json')))
+        throw Error('Native backup did not finish');
+      results.push({ backupProgress: progress, backupWritten: true });
+      const historyPreview = await evaluate(`(async () => {
+        const paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        document.querySelector('.contact-row').click();
+        for(let i=0;i<60 && !document.querySelector('.history-entry-card');i++)await paint();
+        const current=document.querySelector('.history-entry-card.is-current');
+        if(!current || current.querySelector('.history-preview-btn'))throw Error('Current revision still offers preview');
+        current.querySelector('.history-diff-toggle-btn').click();await paint();
+        const historyText=current.querySelector('.history-diff-content').textContent;
+        for(const value of ['Friends','Colleagues','old@example.test','new@example.test','ada@example.test (home)','ada@example.test (work)'])
+          if(!historyText.includes(value))throw Error('History is missing change details: '+value);
+        const older=document.querySelector('.history-entry-card:not(.is-current) .history-preview-btn');
+        if(!older)throw Error('Older revision cannot be previewed');
+        older.click();
+        for(let i=0;i<60 && !document.querySelector('.detail-preview-reset');i++)await paint();
+        if(!document.querySelector('.detail-preview-reset'))throw Error('Older revision did not open');
+        if(document.querySelector('.history-entry-card.is-current .history-preview-btn'))throw Error('Displayed revision still offers preview');
+        document.querySelector('[aria-label="Back to list"]').click();await paint();
+        [...document.querySelectorAll('.nav-item')].find(e=>e.textContent.includes('Changes')).click();await paint();
+        const card=document.querySelector('[data-change-res="people/fixture-ada"]');
+        card.querySelector('.change-card-main-header').click();await paint();
+        const changesText=card.querySelector('.change-card-body').textContent;
+        for(const value of ['Friends','Colleagues','old@example.test','new@example.test','ada@example.test (home)','ada@example.test (work)'])
+          if(!changesText.includes(value))throw Error('Changes view is missing details: '+value);
+        [...document.querySelectorAll('.nav-item')].find(e=>e.textContent.includes('Contacts')).click();await paint();
+        return {currentPreviewHidden:true,olderPreviewAvailable:true,historyAndChangesShowValues:true};
+      })()`);
+      results.push(historyPreview);
+    }
     if (
       await evaluate(
         `getComputedStyle(document.querySelector('.topbar')).getPropertyValue('-webkit-app-region') === 'drag'`,
@@ -293,7 +528,15 @@ try {
       window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); await paint();
       if (document.querySelector('.account-menu')) throw Error('Profile menu did not close on Escape');
       await open('snapshotOpenMs', () => click('.snapshot-chip'), '.snapshot-popover');
-      click('.snapshot-chip'); await paint();
+      const settings=document.querySelector('[aria-label="Settings"]');
+      const rect=settings.getBoundingClientRect();
+      if(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)?.closest('button')!==settings)
+        throw Error('Snapshot menu blocks other toolbar controls');
+      click('[aria-label="Settings"]');await paint();
+      if(!document.querySelector('.settings-dialog') || document.querySelector('.snapshot-popover'))
+        throw Error('One click did not close the snapshot picker and open Settings');
+      click('[aria-label="Close settings"]');await paint();
+      times.snapshotNonBlocking=true;
       await open('settingsOpenMs', () => click('[aria-label="Settings"]'), '.settings-dialog');
       if (!document.querySelector('.settings-dialog').contains(document.activeElement)) throw Error('Settings focus missing');
       await open('settingsSelectMs', () => click('[aria-label="Contact density"]'), '.custom-select-menu');
@@ -392,6 +635,21 @@ try {
       await measure('broadSearchMs',()=>{input.value='contact';input.dispatchEvent(new Event('input',{bubbles:true}));});
       document.querySelector('[aria-label="Clear search"]')?.click();await paint();
       await measure('openContactMs',()=>document.querySelector('.contact-row').click());
+      const contactName=document.querySelector('.hero-name').textContent;
+      document.querySelector('[aria-label="Settings"]').click();await paint();
+      for(const key of ['ArrowLeft','ArrowRight','j','k','Backspace']) {
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));await paint();
+        if(document.querySelector('.hero-name')?.textContent!==contactName)throw Error('Settings keyboard input changed the contact');
+      }
+      document.querySelector('[aria-label="Contact density"]').click();await paint();
+      const beforeHighlight=document.querySelector('.custom-select-menu .highlighted')?.textContent;
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));await paint();
+      if(document.querySelector('.custom-select-menu .highlighted')?.textContent===beforeHighlight)throw Error('Settings dropdown keyboard navigation failed');
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await paint();
+      if(!document.querySelector('.settings-dialog') || document.querySelector('.custom-select-menu'))throw Error('Dropdown Escape closed Settings');
+      document.querySelector('[aria-label="Close settings"]').click();await paint();
+      if(document.querySelector('.hero-name')?.textContent!==contactName)throw Error('Settings lost the contact');
+      times.dialogShortcutsIsolated=true;
       clickText('.nav-item','Contacts');await paint();
       await measure('openChangesMs',()=>clickText('.nav-item','Changes'));
       times.changeCards=document.querySelectorAll('.contact-change-card').length;
@@ -423,6 +681,63 @@ try {
       await measure('scrollBottomMs',()=>{viewport.scrollTop=viewport.scrollHeight;viewport.dispatchEvent(new Event('scroll'));});
       times.scrolledRows=document.querySelectorAll('.contact-row').length;
       if(!times.scrolledRows)throw Error('Empty scrolled viewport');
+      viewport.scrollTop=viewport.scrollHeight/2; viewport.scrollLeft=180; await paint();
+      const savedTop=viewport.scrollTop, savedLeft=viewport.scrollLeft;
+      input.value='contact'; input.dispatchEvent(new Event('input',{bubbles:true})); await paint();
+      document.querySelector('.contact-row').click();await paint();
+      document.querySelector('[aria-label="Back to list"]').click();await paint();
+      function verifyPlace() {
+        const restored=document.querySelector('.table-scroll-container');
+        if(!restored || Math.abs(restored.scrollTop-savedTop)>1 || Math.abs(restored.scrollLeft-savedLeft)>1)
+          throw Error('Contact list position was not restored: '+JSON.stringify({savedTop,savedLeft,top:restored?.scrollTop,left:restored?.scrollLeft}));
+        if(input.value!=='contact')throw Error('Contact search was not retained');
+      }
+      verifyPlace();
+      document.querySelector('.contact-row').click();await paint();
+      document.querySelector('[aria-label="Back"]').click();
+      for(let i=0;i<30 && !document.querySelector('.table-scroll-container');i++) await paint();
+      verifyPlace();
+      document.querySelector('[aria-label="Forward"]').click();
+      for(let i=0;i<30 && !document.querySelector('[aria-label="Back to list"]');i++) await paint();
+      if(!document.querySelector('[aria-label="Back to list"]'))throw Error('Forward did not reopen contact');
+      document.querySelector('[aria-label="Back to list"]').click();await paint();verifyPlace();
+      clickText('.nav-item','Changes');await paint();
+      clickText('.nav-item','Contacts');await paint();verifyPlace();
+      times.listPositionRestored=true;
+      document.querySelector('[aria-label="Clear search"]').click();await paint();
+      clickText('.nav-item','Backup archive');await paint();
+      const backupButton=[...document.querySelectorAll('.nav-item')].find(e=>e.textContent.includes('Backing up'));
+      if(!backupButton?.disabled || !document.querySelector('.backup-banner'))throw Error('Backup busy feedback missing');
+      backupButton.click();
+      for(let i=0;i<60 && !document.querySelector('.backup-complete');i++) await paint();
+      if(!document.querySelector('.backup-complete') || window.__perfCalls.backup_account!==1)throw Error('Backup confirmation or duplicate protection failed');
+      clickText('.backup-complete button','Open backup folder');await paint();
+      if(window.__openedBackupPath!=='C:/Backups/performance.contacthistory')throw Error('Wrong completed backup folder');
+      times.backupFeedbackVerified=true;
+      [...document.querySelectorAll('.nav-item')].find(e=>e.querySelector('.nav-label')?.textContent==='Archive search').click();await paint();
+      const archiveInput=document.querySelector('[aria-label="Archive search keywords"]');
+      archiveInput.value='slow';archiveInput.dispatchEvent(new Event('input',{bubbles:true}));
+      document.querySelector('.archive-search-actions button[type="submit"]').click();await paint();
+      [...document.querySelectorAll('.archive-search-actions button')].find(e=>e.textContent.trim()==='Cancel search').click();await paint();
+      archiveInput.value='fast';archiveInput.dispatchEvent(new Event('input',{bubbles:true}));
+      document.querySelector('.archive-search-actions button[type="submit"]').click();
+      await new Promise(r=>setTimeout(r,600));await paint();
+      if(!document.querySelector('.archive-result')?.textContent.includes('Matching archive contact')||document.querySelector('.archive-result')?.textContent.includes('Stale'))
+        throw Error('A cancelled archive search overwrote newer results');
+      if(!window.__perfCalls.cancel_archive_search)throw Error('Archive cancellation was not sent to the backend');
+      times.archiveCancellationVerified=true;
+      document.querySelector('.archive-filter-toggle').click();await paint();
+      archiveInput.value='more';archiveInput.dispatchEvent(new Event('input',{bubbles:true}));
+      document.querySelector('.archive-search-actions button[type="submit"]').click();await new Promise(r=>setTimeout(r,150));await paint();
+      document.querySelector('.archive-result').click();await paint();
+      const archivePage=document.querySelector('.archive-search-page'),scroll=archivePage.scrollTop;
+      const selectedName=document.querySelector('.archive-preview-heading h2').textContent;
+      document.querySelector('.archive-load-more button').click();await new Promise(r=>setTimeout(r,150));await paint();
+      if(document.querySelectorAll('.archive-result').length!==2||document.querySelector('.archive-preview-heading h2').textContent!==selectedName||archivePage.scrollTop!==scroll)
+        throw Error('Loading more results changed the selection or scroll position');
+      if(document.querySelector('.archive-pagination'))throw Error('Numbered search pagination is still visible');
+      times.archiveLoadMoreVerified=true;
+      clickText('.nav-item','Contacts');await paint();
       await measure('settingsMs',()=>document.querySelector('[aria-label="Settings"]').click());
       if(!document.querySelector('[role="dialog"]'))throw Error('Settings did not open');
       clickText('[role="dialog"] button','Done');await paint();
@@ -489,7 +804,11 @@ try {
       {
         date: new Date().toISOString(),
         environment: native
-          ? 'Native WebView2; development frontend; temporary fixture archive; real desktop IPC; CDP-injected pointer events'
+          ? 'Native WebView2; ' +
+            (target.url.includes('tauri.localhost')
+              ? 'bundled production frontend'
+              : 'development frontend') +
+            '; temporary fixture archive; real desktop IPC; CDP-injected pointer events'
           : 'Headless Chromium; production frontend; mocked IPC; timings are action to two animation frames, not INP or database timings',
         results,
       },
