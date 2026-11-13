@@ -12,6 +12,13 @@ export interface DiffItem {
   text?: string;
 }
 
+export function diffItemValues(item: DiffItem): { before: string; after: string } {
+  return {
+    before: item.before ?? (item.type !== 'added' ? item.text : '') ?? '',
+    after: item.after ?? (item.type !== 'removed' ? item.text : '') ?? '',
+  };
+}
+
 export interface FieldDiffGroup {
   key: string;
   title: string;
@@ -212,6 +219,8 @@ export function computeContactDiff(
           type: 'modified',
           label: `${typeLabel} (was ${oldType})`,
           text: formatted,
+          before: `${formatPhone(oldP.value || '', oldP.canonicalForm).value} (${oldType})`,
+          after: `${formatted} (${typeLabel})`,
         });
       }
     }
@@ -273,6 +282,8 @@ export function computeContactDiff(
           type: 'modified',
           label: `${typeLabel} (was ${oldType})`,
           text: e.value,
+          before: `${oldE.value} (${oldType})`,
+          after: `${e.value} (${typeLabel})`,
         });
       }
     }

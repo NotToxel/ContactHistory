@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { computeContactDiff } from './diff';
+  import { computeContactDiff, diffItemValues } from './diff';
   import PhotoChangePreview from './PhotoChangePreview.svelte';
   let {
     before,
@@ -46,15 +46,35 @@
         />
       {:else}
         {#each group.items as item}
+          {@const values = diffItemValues(item)}
           <div class="field-diff-values">
-            <div class="value-before">
-              <span>Before {item.label ? `(${item.label})` : ''}</span>
-              <p>{item.before || 'Not set'}</p>
-            </div>
-            <div class="value-after">
-              <span>After {item.label ? `(${item.label})` : ''}</span>
-              <p>{item.after || 'Not set'}</p>
-            </div>
+            {#if item.type !== 'modified'}
+              <div
+                class="field-diff-action"
+                class:value-after={item.type === 'added'}
+                class:value-before={item.type === 'removed'}
+              >
+                <span class="material-symbols-outlined field-diff-action-icon" aria-hidden="true"
+                  >{item.type === 'added' ? 'add' : 'remove'}</span
+                >
+                <div>
+                  <span
+                    >{item.type === 'added' ? 'Added' : 'Removed'}
+                    {item.label ? `(${item.label})` : ''}</span
+                  >
+                  <p>{item.type === 'added' ? values.after : values.before}</p>
+                </div>
+              </div>
+            {:else}
+              <div class="value-before">
+                <span>Before {item.label ? `(${item.label})` : ''}</span>
+                <p>{values.before || 'Not set'}</p>
+              </div>
+              <div class="value-after">
+                <span>After {item.label ? `(${item.label})` : ''}</span>
+                <p>{values.after || 'Not set'}</p>
+              </div>
+            {/if}
           </div>
         {/each}
       {/if}

@@ -1,7 +1,14 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { ArchiveSearchQuery, ArchiveSearchPage } from './archive-search';
 
 export type Account = { id: string; subject: string; email: string };
+export type AccountHealth = {
+  connected: boolean;
+  last_capture: string | null;
+  last_successful_check: string | null;
+  last_change_captured: string | null;
+};
 export type AccountProfile = { email: string; name: string | null; picture: string | null };
 export type Capture = {
   sequence: number;
@@ -80,6 +87,9 @@ export const listenPhotoExportProgress = (
 };
 
 export const api = {
+  searchArchive: (requestId: string, query: ArchiveSearchQuery, offset = 0) =>
+    invoke<ArchiveSearchPage>('search_archive', { requestId, query, offset }),
+  cancelArchiveSearch: (requestId: string) => invoke<void>('cancel_archive_search', { requestId }),
   contactHistory: (accountId: string, resourceName: string) =>
     invoke<ContactHistoryEntry[]>('contact_history', { accountId, resourceName }),
   contactAtSnapshot: (accountId: string, sequence: number, resourceName: string) =>
@@ -119,7 +129,7 @@ export const api = {
   avatars: (accountId: string, sequence: number) =>
     invoke<Record<string, string>>('list_avatars', { accountId, sequence }),
   health: (accountId: string) =>
-    invoke<{ connected: boolean; last_capture: string | null }>('account_health', { accountId }),
+    invoke<AccountHealth>('account_health', { accountId }),
   disconnect: (accountId: string) => invoke<void>('disconnect_account', { accountId }),
   media: (accountId: string, sequence: number, resourceName: string) =>
     invoke<MediaView[]>('contact_media', { accountId, sequence, resourceName }),
@@ -164,8 +174,16 @@ export const api = {
   ) => invoke<string>('export_single_photo', { accountId, sequence, photoUrl, destination, size }),
   singlePhotoQuality: (accountId: string, sequence: number, photoUrl: string) =>
     invoke<PhotoQualityInfo>('single_photo_quality', { accountId, sequence, photoUrl }),
-  backupAccount: (accountId: string, destination: string) =>
-    invoke<void>('backup_account', { accountId, destination }),
+  backupAccount: (
+    accountId: string,
+    destination: string,
+    onProgress?: (message: string) => void,
+  ) => {
+    const channel = new Channel<string>();
+    channel.onmessage = (message) => onProgress?.(message);
+    return invoke<void>('backup_account', { accountId, destination, onProgress: channel });
+  },
+  openBackupDir: (path: string) => invoke<void>('open_backup_dir', { path }),
   restoreArchive: (source: string) => invoke<Account>('restore_archive', { source }),
   openExternalUrl: (url: string) => invoke<void>('open_external_url', { url }),
   openStorageDir: (accountId?: string) => invoke<void>('open_storage_dir', { accountId }),
