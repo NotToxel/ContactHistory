@@ -3,7 +3,6 @@ use core::{
     backup, capture, export, google, media, photo_export, scheduler,
     storage::{Account, Store},
 };
-use serde::Serialize;
 
 fn store() -> Result<Store, String> {
     Store::new(core::storage::default_root().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
@@ -15,6 +14,46 @@ fn error<T>(result: anyhow::Result<T>) -> Result<T, String> {
 #[tauri::command]
 fn list_accounts() -> Result<Vec<Account>, String> {
     error(store()?.accounts())
+}
+#[tauri::command]
+async fn search_archive(request_id: String, query: core::archive_search::Query, offset: usize) -> Result<core::archive_search::Page, String> {
+    let flag=error(core::archive_search::begin(&request_id))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let result=store().and_then(|s|error(core::archive_search::search(&s,&query,offset,flag.clone())));
+        core::archive_search::finish(&request_id);
+        if flag.load(std::sync::atomic::Ordering::Relaxed){Err("Search cancelled".into())}else{result}
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+fn cancel_archive_search(request_id: String) { core::archive_search::cancel(&request_id); }
+
+#[tauri::command]
+async fn map_snapshots(account_id: String) -> Result<Vec<capture::Capture>, String> {
+    tauri::async_runtime::spawn_blocking(move || { let s=store()?;let a=error(s.account(&account_id))?;error(core::contact_map::snapshots(&s,&a)) }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn map_snapshot(account_id: String, sequence: i64) -> Result<Vec<core::contact_map::AddressRow>, String> {
+    tauri::async_runtime::spawn_blocking(move || { let s=store()?;let a=error(s.account(&account_id))?;error(core::contact_map::snapshot(&s,&a,sequence)) }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn map_address_history(account_id: String, resource_name: String) -> Result<Vec<core::contact_map::AddressObservation>, String> {
+    tauri::async_runtime::spawn_blocking(move || { let s=store()?;let a=error(s.account(&account_id))?;error(core::contact_map::history(&s,&a,&resource_name)) }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn map_save_location(account_id: String, address: String, location: Option<core::contact_map::Location>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || { let s=store()?;let a=error(s.account(&account_id))?;error(core::contact_map::save_location(&s,&a,&address,location)) }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn map_regeneration_addresses(account_id: String) -> Result<Vec<core::contact_map::AddressRow>, String> {
+    tauri::async_runtime::spawn_blocking(move || { let s=store()?;let a=error(s.account(&account_id))?;error(core::contact_map::regeneration_addresses(&s,&a)) }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn map_lookup_address(account_id: String, address: String, endpoint: String, refresh: Option<bool>) -> Result<Vec<core::contact_map::LookupCandidate>, String> {
+    tauri::async_runtime::spawn_blocking(move || { let s=store()?;let a=error(s.account(&account_id))?;error(core::contact_map::lookup(&s,&a,&address,&endpoint,refresh.unwrap_or(false))) }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+async fn contact_photo_history(account_id: String, resource_name: String) -> Result<Vec<core::photo_history::PhotoHistoryEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || { let s=store()?;let a=error(s.account(&account_id))?;error(core::photo_history::for_contact(&s,&a,&resource_name)) }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 async fn connect_google(client_id: String, client_secret: String) -> Result<Account, String> {
@@ -242,25 +281,12 @@ async fn account_profile(account_id: String) -> Result<google::AccountProfile, S
     .map_err(|e| e.to_string())?
 }
 
-#[derive(Serialize)]
-struct Health {
-    connected: bool,
-    last_capture: Option<String>,
-}
 #[tauri::command]
-async fn account_health(account_id: String) -> Result<Health, String> {
-    tauri::async_runtime::spawn_blocking(move || -> Result<Health, String> {
+async fn account_health(account_id: String) -> Result<core::health::Health, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<core::health::Health, String> {
         let store = store()?;
         let account = error(store.account(&account_id))?;
-        let captures = error(capture::captures(&store, &account))?;
-        Ok(Health {
-            connected: store
-                .account_dir(&account.id)
-                .map_err(|e| e.to_string())?
-                .join("google-client.json")
-                .exists(),
-            last_capture: captures.first().map(|c| c.committed_at.clone()),
-        })
+        error(core::health::account_health(&store, &account))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -467,18 +493,35 @@ async fn single_photo_quality(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn backup_account(account_id: String, destination: String) -> Result<(), String> {
+async fn backup_account(
+    account_id: String,
+    destination: String,
+    on_progress: tauri::ipc::Channel<String>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let store = store()?;
         let account = error(store.account(&account_id))?;
-        error(backup::create(
+        error(backup::create_with_progress(
             &store,
             &account,
             std::path::Path::new(&destination),
+            |message| {
+                let _ = on_progress.send(message.to_owned());
+            },
         ))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn open_backup_dir(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = std::path::Path::new(&path).canonicalize().map_err(|e| e.to_string())?;
+        if !path.is_dir() {
+            return Err("The backup folder is no longer available.".to_owned());
+        }
+        open::that(path).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn restore_archive(source: String) -> Result<Account, String> {
@@ -603,7 +646,16 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            map_snapshots,
+            map_snapshot,
+            map_address_history,
+            map_save_location,
+            map_lookup_address,
+            map_regeneration_addresses,
+            contact_photo_history,
             list_accounts,
+            search_archive,
+            cancel_archive_search,
             connect_google,
             reconnect_google,
             capture_now,
@@ -640,6 +692,7 @@ pub fn run() {
             single_photo_quality,
             import_csv,
             backup_account,
+            open_backup_dir,
             restore_archive,
             open_external_url,
             open_storage_dir,

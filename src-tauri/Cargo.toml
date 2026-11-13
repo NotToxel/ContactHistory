@@ -1,6 +1,6 @@
 [package]
 name = "contact-history"
-version = "0.3.8"
+version = "0.4.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 
@@ -18,7 +18,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"

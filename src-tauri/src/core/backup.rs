@@ -28,6 +28,15 @@ fn hash(path: &Path) -> Result<(String, u64)> {
 }
 
 pub fn create(store: &Store, account: &Account, destination: &Path) -> Result<()> {
+    create_with_progress(store, account, destination, |_| {})
+}
+
+pub fn create_with_progress(
+    store: &Store,
+    account: &Account,
+    destination: &Path,
+    progress: impl Fn(&str),
+) -> Result<()> {
     if destination.exists() {
         bail!("backup destination already exists");
     }
@@ -35,7 +44,9 @@ pub fn create(store: &Store, account: &Account, destination: &Path) -> Result<()
     fs::create_dir_all(temp.join("media"))?;
     let result = (|| -> Result<()> {
         let source = store.open_db(&account.id)?;
+        progress("Checking archive integrity…");
         store.verify(account, &source)?;
+        progress("Copying contact history…");
         let mut target = Connection::open(temp.join("archive.db"))?;
         Backup::new(&source, &mut target)?.run_to_completion(
             100,
@@ -56,7 +67,12 @@ pub fn create(store: &Store, account: &Account, destination: &Path) -> Result<()
         let media = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (digest, mime) in media {
+        let total = media.len();
+        let update_every = (total / 100).max(1);
+        if total > 0 {
+            progress(&format!("Copying photos: 0 of {total}"));
+        }
+        for (index, (digest, mime)) in media.into_iter().enumerate() {
             let ext = match mime.as_str() {
                 "image/jpeg" => "jpg",
                 "image/png" => "png",
@@ -79,7 +95,11 @@ pub fn create(store: &Store, account: &Account, destination: &Path) -> Result<()
                 sha256: digest,
                 byte_length: length,
             });
+            if (index + 1) % update_every == 0 || index + 1 == total {
+                progress(&format!("Copying photos: {} of {total}", index + 1));
+            }
         }
+        progress("Finishing backup…");
         let incomplete: i64 = snapshot.query_row(
             "SELECT COUNT(*) FROM captures WHERE media_complete=0",
             [],
@@ -239,7 +259,24 @@ mod tests {
         )
         .unwrap();
         let archive = temp.path().join("backup");
-        create(&source, &account, &archive).unwrap();
+        let photo = b"archived photo bytes";
+        let digest = format!("{:x}", Sha256::digest(photo));
+        let media_dir = source.account_dir(&account.id).unwrap().join("media");
+        fs::create_dir_all(&media_dir).unwrap();
+        fs::write(media_dir.join(format!("{digest}.jpg")), photo).unwrap();
+        source.open_db(&account.id).unwrap().execute(
+            "INSERT INTO media_objects(sha256,mime,byte_length,retrieved_at) VALUES(?1,'image/jpeg',?2,'2026-11-01')",
+            rusqlite::params![digest, photo.len() as i64],
+        ).unwrap();
+        let stages = std::cell::RefCell::new(Vec::new());
+        create_with_progress(&source, &account, &archive, |message| {
+            stages.borrow_mut().push(message.to_owned());
+        }).unwrap();
+        assert_eq!(*stages.borrow(), vec![
+            "Checking archive integrity…", "Copying contact history…",
+            "Copying photos: 0 of 1", "Copying photos: 1 of 1", "Finishing backup…"
+        ]);
+        assert!(archive.join("manifest.json").is_file());
         let destination = Store::new(temp.path().join("restored")).unwrap();
         let imported = restore(&destination, &archive).unwrap();
         assert_eq!(capture::captures(&destination, &imported).unwrap().len(), 1);

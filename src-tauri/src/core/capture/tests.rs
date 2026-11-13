@@ -19,6 +19,113 @@ fn scan(contacts: Vec<Value>) -> Scan {
     }
 }
 
+fn photo_scan(url: &str, digest: &str, name: &str) -> Scan {
+    let mut value = scan(vec![json!({
+        "resourceName": "people/photo-only", "names": [{"displayName":name}],
+        "photos": [{"url":url,"default":false,"metadata":{"source":{"type":"CONTACT"}}}]
+    })]);
+    value.media.push(crate::core::media::MediaObservation {
+        resource_name: "people/photo-only".into(),
+        source_url: url.into(),
+        status: "available".into(),
+        sha256: Some(digest.into()),
+        mime: Some("image/png".into()),
+        byte_length: Some(100),
+        retrieved_at: Some("2026-11-11T00:00:00Z".into()),
+    });
+    value
+}
+
+#[test]
+fn photo_only_bytes_create_snapshots_but_url_churn_does_not() {
+    let (_temp, store, account) = setup();
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let first = publish(
+        &store,
+        &account,
+        photo_scan("https://photo.test/first", &a, "Ada"),
+        "manual",
+    )
+    .unwrap();
+    assert!(first.is_new);
+    assert_eq!(first.change_count, 1);
+    let churn = publish(
+        &store,
+        &account,
+        photo_scan("https://photo.test/rotated", &a, "Ada"),
+        "manual",
+    )
+    .unwrap();
+    assert!(!churn.is_new);
+    assert_eq!(churn.change_count, 0);
+    assert_eq!(churn.sequence, first.sequence);
+    let updated = publish(
+        &store,
+        &account,
+        photo_scan("https://photo.test/new", &b, "Ada"),
+        "manual",
+    )
+    .unwrap();
+    assert!(updated.is_new);
+    assert_eq!(updated.change_count, 1);
+    assert!(updated.sequence > first.sequence);
+    let db = store.open_db(&account.id).unwrap();
+    let old_hash:String=db.query_row("SELECT o.sha256 FROM observation_media o JOIN captures c ON c.run_id=o.run_id WHERE c.sequence=?1",[first.sequence],|r|r.get(0)).unwrap();
+    let new_hash:String=db.query_row("SELECT o.sha256 FROM observation_media o JOIN captures c ON c.run_id=o.run_id WHERE c.sequence=?1",[updated.sequence],|r|r.get(0)).unwrap();
+    assert_eq!(old_hash, a);
+    assert_eq!(new_hash, b);
+    let repeated = publish(
+        &store,
+        &account,
+        photo_scan("https://photo.test/new", &b, "Ada"),
+        "due",
+    )
+    .unwrap();
+    assert!(!repeated.is_new);
+    let both = publish(
+        &store,
+        &account,
+        photo_scan("https://photo.test/first", &a, "Ada Lovelace"),
+        "manual",
+    )
+    .unwrap();
+    assert!(both.is_new);
+    assert_eq!(
+        both.change_count, 1,
+        "one contact changed, even when both fields and photo changed"
+    );
+}
+
+#[test]
+fn recovered_photo_jobs_are_used_as_the_previous_image_baseline() {
+    let (_temp, store, account) = setup();
+    let hash = "c".repeat(64);
+    let mut pending = photo_scan("https://photo.test/retry", &hash, "Ada");
+    pending.media[0].status = "failed".into();
+    pending.media[0].sha256 = None;
+    pending.media[0].mime = None;
+    pending.media[0].byte_length = None;
+    pending.media[0].retrieved_at = None;
+    let first = publish(&store, &account, pending, "manual").unwrap();
+    let db = store.open_db(&account.id).unwrap();
+    db.execute("INSERT INTO media_objects(sha256,mime,byte_length,retrieved_at) VALUES(?1,'image/png',100,'2026-11-11T00:00:00Z')",[&hash]).unwrap();
+    db.execute(
+        "UPDATE media_jobs SET status='available',sha256=?1",
+        [&hash],
+    )
+    .unwrap();
+    let unchanged = publish(
+        &store,
+        &account,
+        photo_scan("https://photo.test/retry", &hash, "Ada"),
+        "due",
+    )
+    .unwrap();
+    assert!(!unchanged.is_new);
+    assert_eq!(unchanged.sequence, first.sequence);
+}
+
 // Opt-in: bun run perf:rust. Uses temporary archives, never APPDATA.
 #[test]
 #[ignore = "synthetic archive scalability benchmark"]

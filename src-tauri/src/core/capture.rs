@@ -352,6 +352,7 @@ fn publish_locked(
 
         // Change detection
         let mut changes_count = 0usize;
+        let mut changed_contacts = BTreeSet::new();
         let mut all_ids: BTreeSet<String> = contacts.keys().cloned().collect();
         all_ids.extend(prior.keys().cloned());
         for key in &all_ids {
@@ -366,11 +367,47 @@ fn publish_locked(
             if let Some((_, _, old_kind, old_semantic)) = prior.get(key) {
                 if old_kind != kind || old_semantic != &semantic {
                     changes_count += 1;
+                    changed_contacts.insert(key.clone());
                 }
             } else {
                 if !is_deleted {
                     changes_count += 1;
+                    changed_contacts.insert(key.clone());
                 }
+            }
+        }
+
+        // Photo URLs are deliberately excluded from semantic contact revisions:
+        // Google can rotate them without changing the image. Preserve a capture
+        // when the archived bytes actually change, even if every field is equal.
+        let mut prior_photo_hashes = BTreeMap::<String, BTreeSet<String>>::new();
+        if let Some(prev) = previous {
+            let mut stmt = tx.prepare(
+                "SELECT o.resource_name,COALESCE(o.sha256,j.sha256) FROM captures c \
+                 JOIN observation_media o ON o.run_id=c.run_id \
+                 LEFT JOIN media_jobs j ON j.run_id=o.run_id AND j.resource_name=o.resource_name AND j.source_url=o.source_url AND j.status='available' \
+                 WHERE c.sequence=?1 AND COALESCE(o.sha256,j.sha256) IS NOT NULL AND (o.status='available' OR j.status='available')",
+            )?;
+            for row in stmt.query_map([prev], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+                let (resource, hash) = row?;
+                prior_photo_hashes.entry(resource).or_default().insert(hash);
+            }
+        }
+        let mut photo_hashes = BTreeMap::<String, BTreeSet<String>>::new();
+        for photo in &scan.media {
+            if photo.status == "available" {
+                if let Some(hash) = &photo.sha256 {
+                    photo_hashes.entry(photo.resource_name.clone()).or_default().insert(hash.clone());
+                }
+            }
+        }
+        let mut photo_resources: BTreeSet<String> = prior_photo_hashes.keys().cloned().collect();
+        photo_resources.extend(photo_hashes.keys().cloned());
+        for resource in photo_resources {
+            if prior_photo_hashes.get(&resource) != photo_hashes.get(&resource)
+                && !changed_contacts.contains(&resource)
+            {
+                changes_count += 1;
             }
         }
 
