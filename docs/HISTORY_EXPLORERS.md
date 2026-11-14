@@ -84,6 +84,12 @@ request fresh results rather than reusing an old cached match. **Check in Google
 Maps** opens an address search in the system browser; it does not import Google
 results onto the MapTiler map. Captured addresses are never edited by these actions.
 
+**Place pin on map** adds a crosshair and blue frame with a compact bottom-left
+panel; click to preview a draft pin and click again to reposition it.
+**Use this location** confirms the pin (Google corrections remain session-only),
+while **Cancel** or Escape discards the draft and retains the saved coordinates.
+If saving fails, the draft stays available for retry.
+
 Saved locations and lookup candidates are account-scoped, keyed to normalized
 addresses, and included in archive backups. Keys, country preferences, automatic
 colours, appearance, and online preferences are stored on the device separately.

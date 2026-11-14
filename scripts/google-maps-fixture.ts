@@ -92,6 +92,7 @@ export function installGoogleMapsFixture() {
       host.innerHTML = '';
       host.dataset.googleFixture = 'true';
       w.__googleMapOptions = options;
+      w.__googleMap = this;
       queueMicrotask(() => event.trigger(this, 'idle'));
     }
     addListener(name: string, fn: Function) {

@@ -18,6 +18,19 @@ export type MapCandidate = MapLocation & {
   match_type?: string;
 };
 
+export function addressSearchSourceLabel(source: string): string {
+  if (source === 'manual') return 'Manually placed';
+  if (source.startsWith('Google Maps')) return 'Google Maps';
+  if (source.startsWith('MapTiler')) return 'MapTiler';
+  if (source.startsWith('Geoapify')) return 'Geoapify';
+  try {
+    // Custom Photon sources are URLs; show their host without credentials or query keys.
+    return `Photon (${new URL(source).hostname})`;
+  } catch {
+    return 'Unknown provider';
+  }
+}
+
 export type GroupStyle = 'combined' | 'stacked' | 'number' | 'single';
 
 export function clusterPortraitLayout(count: number, style: GroupStyle) {
@@ -56,6 +69,17 @@ export type AddressObservation = {
   committed_at: string;
   addresses: MapAddress[];
 };
+export function isSameAddressGroup(rows: MapAddress[]): boolean {
+  const key = rows[0]?.address_key;
+  return !!key && rows.every((row) => row.address_key === key) &&
+    new Set(rows.map((row) => row.resource_name)).size > 1;
+}
+export function isSameLocationGroup(rows: MapAddress[]): boolean {
+  const point = rows[0]?.location;
+  return !!point && rows.every((row) =>
+    row.location?.latitude === point.latitude && row.location?.longitude === point.longitude,
+  ) && new Set(rows.map((row) => row.resource_name)).size > 1;
+}
 export const mapApi = {
   snapshots: (accountId: string) => invoke<Capture[]>('map_snapshots', { accountId }),
   snapshot: (accountId: string, sequence: number) =>

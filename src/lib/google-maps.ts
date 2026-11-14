@@ -1,6 +1,8 @@
 import type { MapAddress, MapCandidate } from './contact-map';
 import { createLookupCache } from './lookup-cache';
 
+export const GOOGLE_MAP_MAX_ZOOM = 19;
+
 export type GoogleMapController = {
   fit: (rows: MapAddress[]) => void;
   focus: (row: MapAddress) => void;

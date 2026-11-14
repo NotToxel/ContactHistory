@@ -317,28 +317,46 @@ export function computeContactDiff(
   const afterAddrs = (a.addresses as Array<any>) || [];
   const addrItems: DiffItem[] = [];
 
-  const beforeAddrList = beforeAddrs.map((ad) => ({ str: formatAddress(ad), raw: ad }));
-  const afterAddrList = afterAddrs.map((ad) => ({ str: formatAddress(ad), raw: ad }));
+  const addressEntry = (ad: any) => ({
+    str: formatAddress(ad),
+    label: ad.formattedType || ad.type || 'Address',
+  });
+  const unmatchedBeforeAddrs = beforeAddrs.map(addressEntry);
+  const unmatchedAfterAddrs = afterAddrs.map(addressEntry).filter((item) => {
+    // Reserve unchanged entries first, including repeated addresses with different types.
+    const index = unmatchedBeforeAddrs.findIndex(
+      (old) => old.str === item.str && old.label === item.label,
+    );
+    if (index < 0) return true;
+    unmatchedBeforeAddrs.splice(index, 1);
+    return false;
+  });
 
-  for (const item of afterAddrList) {
-    const match = beforeAddrList.find((x) => x.str === item.str);
-    if (!match) {
+  for (const item of unmatchedAfterAddrs) {
+    const index = unmatchedBeforeAddrs.findIndex((old) => old.str === item.str);
+    if (index >= 0) {
+      const old = unmatchedBeforeAddrs.splice(index, 1)[0];
+      addrItems.push({
+        type: 'modified',
+        label: `${item.label} (was ${old.label})`,
+        text: item.str,
+        before: `${old.str} (${old.label})`,
+        after: `${item.str} (${item.label})`,
+      });
+    } else {
       addrItems.push({
         type: 'added',
-        label: item.raw.formattedType || item.raw.type || 'Address',
+        label: item.label,
         text: item.str,
       });
     }
   }
-  for (const item of beforeAddrList) {
-    const match = afterAddrList.find((x) => x.str === item.str);
-    if (!match) {
-      addrItems.push({
-        type: 'removed',
-        label: item.raw.formattedType || item.raw.type || 'Address',
-        text: item.str,
-      });
-    }
+  for (const item of unmatchedBeforeAddrs) {
+    addrItems.push({
+      type: 'removed',
+      label: item.label,
+      text: item.str,
+    });
   }
   if (addrItems.length > 0) {
     groups.push({
@@ -349,9 +367,10 @@ export function computeContactDiff(
     });
     const added = addrItems.filter((i) => i.type === 'added').length;
     const removed = addrItems.filter((i) => i.type === 'removed').length;
-    if (added && !removed)
+    const modified = addrItems.some((i) => i.type === 'modified');
+    if (added && !removed && !modified)
       badges.push({ label: `+${added} Address`, type: 'added', icon: 'home_pin' });
-    else if (removed && !added)
+    else if (removed && !added && !modified)
       badges.push({ label: `Address removed`, type: 'removed', icon: 'home_pin' });
     else badges.push({ label: 'Addresses updated', type: 'modified', icon: 'home_pin' });
   }

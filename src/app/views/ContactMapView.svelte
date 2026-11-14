@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import type * as Leaflet from 'leaflet';
   import type { AppModel } from '../model.svelte';
   import MapSelect from '../../lib/MapSelect.svelte';
@@ -15,9 +15,11 @@
   import {
     mapApi,
     clusterPortraitLayout,
+    isSameAddressGroup,
     type GroupStyle,
     filterMapAddresses,
     movementTrails,
+    addressMovements,
     movementPath,
     validCoordinates,
     distanceKm,
@@ -28,6 +30,7 @@
     automaticLocation,
     assignLabelColours,
     addressKindLabel,
+    addressSearchSourceLabel,
     geoapifyEndpoint,
     regenerationAddresses,
     type MapCandidate,
@@ -47,6 +50,8 @@
   let markers: Leaflet.LayerGroup | undefined;
   const contactMarkers = new Map<string, { marker: Leaflet.Marker; element: HTMLElement }>();
   let markerRevision = $state(0);
+  let markerConfiguration = '';
+  const markerSignatures = new Map<string, string>();
   let trails: Leaflet.LayerGroup | undefined;
   let world: Leaflet.GeoJSON | undefined;
   let tiles: Leaflet.TileLayer | undefined;
@@ -105,7 +110,6 @@
     null,
   );
   let dark = $state(document.documentElement.dataset.theme === 'dark');
-  let mapTheme = $state<'system' | 'light' | 'dark'>('system');
   let mapDetail = $state<'streets' | 'quiet'>('streets');
   let lookupMode = $state<'first' | 'strict'>('first');
   let showScale = $state(false);
@@ -140,6 +144,15 @@
   let tileUrl = $state('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
   let tileCredit = $state('OpenStreetMap contributors');
   let endpoint = $state('https://photon.komoot.io/api/');
+  const searchProviderLabel = $derived(
+    geocoder === 'google'
+      ? 'Google Maps'
+      : geocoder === 'maptiler'
+        ? 'MapTiler'
+        : geocoder === 'geoapify'
+          ? 'Geoapify'
+          : addressSearchSourceLabel(endpoint),
+  );
   const lookupEndpoint = $derived.by(() => {
     const base =
       geocoder === 'geoapify'
@@ -166,9 +179,7 @@
           : !!endpoint.trim(),
   );
   const streetUrl = $derived(
-    provider === 'maptiler'
-      ? mapTilerTiles(apiKey, mapTheme === 'system' ? dark : mapTheme === 'dark', mapDetail)
-      : tileUrl,
+    provider === 'maptiler' ? mapTilerTiles(apiKey, dark, mapDetail) : tileUrl,
   );
   let colors = $state<Record<string, string>>({});
   let selected = $state('');
@@ -179,7 +190,44 @@
   let latitude = $state('');
   let longitude = $state('');
   let placing = $state(false);
+  let draftPoint = $state<{ latitude: number; longitude: number } | null>(null);
+  let placementSaved = $state(false);
+  let placeButton = $state<HTMLButtonElement>();
+  function startPlacement() {
+    draftPoint = null;
+    placementSaved = false;
+    locationError = '';
+    playing = false;
+    placing = true;
+  }
+  function cancelPlacement() {
+    if (locating) return;
+    placing = false;
+    draftPoint = null;
+    locationError = '';
+    void tick().then(() => placeButton?.focus());
+  }
+  function previewPoint(point: { latitude: number; longitude: number }) {
+    if (!placing || locating) return;
+    draftPoint = {
+      latitude: Number(point.latitude.toFixed(6)),
+      longitude: Number(point.longitude.toFixed(6)),
+    };
+  }
+  async function confirmPlacement() {
+    if (!draftPoint || !active || locating) return;
+    if (await save({ ...draftPoint, label: active.address, source: 'manual' })) {
+      placing = false;
+      draftPoint = null;
+      placementSaved = true;
+      await tick();
+      placeButton?.focus();
+    }
+  }
   let playing = $state(false);
+  let changesOnly = $state(false);
+  let changesOpen = $state(true);
+  let loadedSequence = $state<number | null>(null);
   let speed = $state(1800);
   let limit = $state(80);
   let history = $state<AddressObservation[]>([]);
@@ -213,10 +261,19 @@
     }),
   );
   // Viewport and list sorting must not rebuild the map's marker/cluster layers.
-  const mapRows = $derived(
+  const scopedRows = $derived(
     proximity && radiusKm > 0
       ? filtered.filter((row) => row.location && distanceKm(proximity!, row.location) <= radiusKm)
       : filtered,
+  );
+  const stepChanges = $derived(
+    addressMovements(previous.map(mappedAddress), mappedRows).filter((move) =>
+      scopedRows.some((row) => rowId(row) === rowId(move.after)),
+    ),
+  );
+  const movedPeople = $derived(new Set(stepChanges.map((move) => move.after.resource_name)));
+  const mapRows = $derived(
+    changesOnly ? scopedRows.filter((row) => movedPeople.has(row.resource_name)) : scopedRows,
   );
   const visible = $derived.by(() => {
     let items = mapRows;
@@ -266,15 +323,17 @@
     ...new Set(['home', 'work', 'other', ...rows.map((r) => r.address_type)]),
   ]);
   const movements = $derived(
-    loading || (selected && (!active || !mapRows.some((row) => rowId(row) === selected)))
+    selected && (!active || !mapRows.some((row) => rowId(row) === selected))
       ? []
-      : movementTrails(
-          previous.map(mappedAddress),
-          mappedRows,
-          history.map((item) => ({ ...item, addresses: item.addresses.map(mappedAddress) })),
-          active,
-          sequence ?? 0,
-        ).filter((move) => !!selected || mapRows.some((row) => rowId(row) === rowId(move.after))),
+      : changesOnly || playing
+        ? stepChanges
+        : movementTrails(
+            previous.map(mappedAddress),
+            mappedRows,
+            history.map((item) => ({ ...item, addresses: item.addresses.map(mappedAddress) })),
+            active,
+            sequence ?? 0,
+          ).filter((move) => !!selected || mapRows.some((row) => rowId(row) === rowId(move.after))),
   );
   const groupOptions = $derived(
     groups
@@ -659,11 +718,7 @@
         updateViewport();
         trails = L.layerGroup().addTo(map);
         map.on('click', (event: Leaflet.LeafletMouseEvent) => {
-          if (!placing) return;
-          latitude = event.latlng.lat.toFixed(6);
-          longitude = event.latlng.lng.toFixed(6);
-          coordinatesDirty = true;
-          placing = false;
+          previewPoint({ latitude: event.latlng.lat, longitude: event.latlng.lng });
         });
         observer = new ResizeObserver(() => map?.invalidateSize());
         observer.observe(host);
@@ -713,6 +768,8 @@
     playing = false;
     rows = [];
     previous = [];
+    loadedSequence = null;
+    changesOnly = false;
     groups = [];
     history = [];
     selected = '';
@@ -771,7 +828,6 @@
         groupStyle = ['stacked', 'number', 'single'].includes(saved.groupStyle)
           ? saved.groupStyle
           : 'combined';
-        mapTheme = ['light', 'dark'].includes(saved.mapTheme) ? saved.mapTheme : 'system';
         mapDetail = saved.mapDetail === 'quiet' ? 'quiet' : 'streets';
         showScale = saved.showScale === true;
         online = saved.online === true;
@@ -830,8 +886,6 @@
     const request = ++loadRequest;
     loading = true;
     error = '';
-    rows = [];
-    previous = [];
     const prior = untrack(() => snapshots[snapshots.findIndex((s) => s.sequence === target) - 1]);
     Promise.all([
       mapApi.snapshot(account, target),
@@ -842,6 +896,7 @@
         if (request !== loadRequest) return;
         rows = items;
         previous = old;
+        loadedSequence = target;
         groups = labels;
         autoColors = assignLabelColours(
           [...labels]
@@ -858,7 +913,7 @@
         );
         clusterRows = null;
         remember();
-        if (followResource) {
+        if (followResource && !untrack(() => changesOnly)) {
           const matches = items.filter(
             (r) => r.resource_name === followResource && r.address_type === followType,
           );
@@ -866,7 +921,10 @@
         }
       })
       .catch((e) => {
-        if (request === loadRequest) error = `Could not load this snapshot: ${String(e)}`;
+        if (request === loadRequest) {
+          error = `Could not load this snapshot: ${String(e)}`;
+          playing = false;
+        }
       })
       .finally(() => {
         if (request === loadRequest) loading = false;
@@ -887,12 +945,38 @@
       locationRequest++;
       locating = false;
       placing = false;
+      draftPoint = null;
+      placementSaved = false;
       lookupText = row?.address ?? '';
       detailTab = 'location';
       latitude = row?.location ? String(row.location.latitude) : '';
       longitude = row?.location ? String(row.location.longitude) : '';
       coordinatesDirty = false;
     });
+  });
+  $effect(() => {
+    if (sideTab !== 'contacts' || detailTab !== 'location') {
+      placing = false;
+      draftPoint = null;
+    }
+  });
+  $effect(() => {
+    const point = placing ? draftPoint : null;
+    if (!ready || !map || googleActive || !point) return;
+    const preview = L.marker([point.latitude, point.longitude], {
+      icon: L.divIcon({
+        className: 'map-draft-icon',
+        html: '<span class="material-symbols-outlined map-draft-pin" aria-hidden="true">location_on</span>',
+        iconSize: [44, 48],
+        iconAnchor: [22, 44],
+      }),
+      interactive: false,
+      keyboard: false,
+      zIndexOffset: 2000,
+    }).addTo(map);
+    return () => {
+      preview.remove();
+    };
   });
   $effect(() => {
     const key = active?.address_key;
@@ -1061,20 +1145,41 @@
     }
     untrack(() => {
       const chosen = selected;
-      markers?.remove();
-      contactMarkers.clear();
-      markers = cluster
+      const configuration = JSON.stringify([style, groupStyle, cluster, names]);
+      if (configuration !== markerConfiguration) {
+        markers?.remove();
+        markers = undefined;
+        contactMarkers.clear();
+        markerSignatures.clear();
+        markerConfiguration = configuration;
+      }
+      const fresh = !markers;
+      markers ??= cluster
         ? L.markerClusterGroup({
             showCoverageOnHover: false,
             maxClusterRadius: 68,
             spiderfyDistanceMultiplier: 1.7,
             zoomToBoundsOnClick: false,
             spiderfyOnMaxZoom: false,
-            animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+            animate: false,
             iconCreateFunction: clusterIcon,
           })
         : L.layerGroup();
+      const keep = new Set(data.map(rowId));
+      for (const [id, entry] of contactMarkers) {
+        if (!keep.has(id)) {
+          markers.removeLayer(entry.marker);
+          contactMarkers.delete(id);
+          markerSignatures.delete(id);
+        }
+      }
       for (const row of data) {
+        const id = rowId(row);
+        const signature = JSON.stringify([row, color(row)]);
+        const existing = contactMarkers.get(id);
+        if (existing && markerSignatures.get(id) === signature) continue;
+        if (existing) markers.removeLayer(existing.marker);
+        markerSignatures.set(id, signature);
         const point = row.location!;
         const el = document.createElement('div');
         el.className = `contact-map-marker ${style}${rowId(row) === chosen ? ' chosen' : ''}`;
@@ -1122,14 +1227,16 @@
       }
       markers.addTo(map!);
       markerRevision++;
-      if (cluster)
+      if (cluster && fresh)
         markers.on('clusterclick', (event: Leaflet.LeafletEvent) => {
           const group = (event as Leaflet.LeafletEvent & { layer: Leaflet.MarkerCluster }).layer;
-          clusterRows = clusterContacts(group);
-          selected = '';
-          sideTab = 'contacts';
-          if (group.getChildCount() <= 8) group.spiderfy();
-          else group.zoomToBounds({ padding: [48, 48], maxZoom: 17 });
+          const members = clusterContacts(group);
+          if (isSameAddressGroup(members)) {
+            clusterRows = members;
+            selected = '';
+            sideTab = 'contacts';
+            group.spiderfy();
+          } else group.zoomToBounds({ padding: [48, 48], maxZoom: 17 });
         });
       if (fitNext && data.length) {
         fitNext = false;
@@ -1142,13 +1249,17 @@
     markerRevision;
     for (const [id, { marker, element }] of contactMarkers) {
       element.classList.toggle('chosen', id === chosen);
+      element.classList.toggle(
+        'moved',
+        movedPeople.has((marker as ContactMarker).contactRow?.resource_name ?? ''),
+      );
       marker.setZIndexOffset(id === chosen ? 1000 : 0);
     }
   });
   $effect(() => {
     const changes = movements;
-    const show = showTrails;
-    const direction = showDirection;
+    const show = showTrails || changesOnly || playing;
+    const direction = showDirection || changesOnly || playing;
     colors;
     autoColors;
     if (!ready || !trails || googleActive) return;
@@ -1223,8 +1334,16 @@
       untrack(() => fitRows([chosen, ...changes.flatMap((move) => [move.before, move.after])]));
   });
 
+  $effect(() => {
+    const changes = stepChanges;
+    ready;
+    googleController;
+    if (changesOnly && loadedSequence === sequence && changes.length)
+      untrack(() => fitRows(changes.flatMap((move) => [move.before, move.after])));
+  });
+
   function fitAll() {
-    fitRows(located);
+    fitRows(changesOnly ? stepChanges.flatMap((move) => [move.before, move.after]) : located);
   }
   function fitRows(items: MapAddress[]) {
     const points = items.filter((row) => row.location);
@@ -1268,6 +1387,10 @@
     fitRows(mappedRows.filter((row) => row.groups.includes(id)));
   }
   function choose(row: MapAddress) {
+    if (placing) {
+      if (row.location) previewPoint(row.location);
+      return;
+    }
     sideTab = 'contacts';
     selected = rowId(row);
     followResource = row.resource_name;
@@ -1358,7 +1481,6 @@
             tileCredit,
             lookupMode,
             groupStyle,
-            mapTheme,
             mapDetail,
             showScale,
             autoColors,
@@ -1412,12 +1534,14 @@
         latitude = location ? String(location.latitude) : '';
         longitude = location ? String(location.longitude) : '';
         coordinatesDirty = false;
+        return true;
       }
     } catch (e) {
       if (request === locationRequest) locationError = `Could not save this pin: ${String(e)}`;
     } finally {
       if (request === locationRequest) locating = false;
     }
+    return false;
   }
   async function openContact(row: MapAddress) {
     const account = app.selected?.id;
@@ -1438,6 +1562,15 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key === 'Escape' && placing) {
+      event.preventDefault();
+      cancelPlacement();
+    }
+  }}
+/>
+
 <section class="contact-map-page" aria-labelledby="contact-map-title">
   <header class="contact-map-heading">
     <div>
@@ -1446,7 +1579,9 @@
     </div>
     <div class="map-heading-actions">
       <button class="secondary-btn" onclick={fitAll} disabled={!located.length}
-        ><span class="material-symbols-outlined" aria-hidden="true">fit_screen</span>Fit everyone</button
+        ><span class="material-symbols-outlined" aria-hidden="true">fit_screen</span>{changesOnly
+          ? 'Fit moves'
+          : 'Fit everyone'}</button
       >
       <button
         class="secondary-btn"
@@ -1509,12 +1644,7 @@
       bind:favorites
       bind:notes={withNotes}
       bind:inView
-      bind:selectedGroups
-      bind:excludedGroups
-      bind:ungrouped
-      bind:labelMatch
       {types}
-      groups={groupOptions}
     />
     {#if filterCount}<button class="secondary-btn map-clear-filters" onclick={resetFilters}
         ><span class="material-symbols-outlined" aria-hidden="true">filter_alt_off</span>Clear
@@ -1800,35 +1930,34 @@
           <div class="map-settings-scroll">
             <section class="map-settings-section">
               <h3>Appearance</h3>
-              <div class="map-control">
-                <span>Map theme</span><MapSelect
-                  label="Map theme"
-                  value={mapTheme}
-                  options={[
-                    { value: 'system', label: 'Follow app theme' },
-                    { value: 'light', label: 'Light' },
-                    { value: 'dark', label: 'Dark' },
-                  ]}
-                  onchange={(value) => {
-                    mapTheme = value as typeof mapTheme;
-                    remember();
-                  }}
-                />
-              </div>
-              <div class="map-control">
-                <span>Map style</span><MapSelect
-                  label="Map detail"
-                  value={mapDetail}
-                  options={[
-                    { value: 'streets', label: 'Detailed streets' },
-                    { value: 'quiet', label: 'Quiet background' },
-                  ]}
-                  onchange={(value) => {
-                    mapDetail = value as typeof mapDetail;
-                    remember();
-                  }}
-                />
-              </div>
+              <p class="map-help">The map follows the app's light or dark theme.</p>
+              {#if online && provider === 'maptiler'}
+                <div class="map-control">
+                  <span>Map detail</span><MapSelect
+                    label="Map detail"
+                    value={mapDetail}
+                    options={[
+                      { value: 'streets', label: 'Streets and places' },
+                      { value: 'quiet', label: 'Fewer labels' },
+                    ]}
+                    onchange={(value) => {
+                      mapDetail = value as typeof mapDetail;
+                      remember();
+                    }}
+                  />
+                </div>
+                <p class="map-help">
+                  Fewer labels uses a simpler MapTiler background so contacts stand out.
+                </p>
+              {:else if online && provider === 'google'}
+                <p class="map-help">
+                  Google Maps controls street and place detail through its map style.
+                </p>
+              {:else if online}
+                <p class="map-help">
+                  Map colours and detail are supplied by your custom tile provider.
+                </p>
+              {/if}
               <div class="map-control">
                 <span>Contact markers</span><MapSelect
                   label="Map markers"
@@ -1843,25 +1972,57 @@
                   }}
                 />
               </div>
-              <div class="map-control">
-                <span>Group display</span><MapSelect
-                  label="Group display"
-                  value={groupStyle}
-                  options={[
-                    { value: 'combined', label: 'Single circle' },
-                    { value: 'stacked', label: 'Stacked portraits' },
-                    { value: 'number', label: 'Number only' },
-                    { value: 'single', label: 'One face + badge' },
-                  ]}
-                  onchange={(value) => {
-                    groupStyle = value as typeof groupStyle;
-                    remember();
-                  }}
-                />
-              </div>
+              <fieldset class="map-group-picker">
+                <legend>Group display</legend>
+                <div class="map-group-options">
+                  {#each [{ value: 'combined', label: 'Single circle', detail: 'Up to four faces' }, { value: 'stacked', label: 'Stacked portraits', detail: 'Overlapping faces' }, { value: 'number', label: 'Number only', detail: 'Total contacts' }, { value: 'single', label: 'One face + badge', detail: 'Face and extra count' }] as option}
+                    {@const preview = clusterPortraitLayout(4, option.value as GroupStyle)}
+                    <button
+                      type="button"
+                      class="map-group-option"
+                      data-value={option.value}
+                      aria-label={option.label}
+                      aria-pressed={groupStyle === option.value}
+                      onclick={() => {
+                        groupStyle = option.value as GroupStyle;
+                        remember();
+                      }}
+                    >
+                      <span class="map-group-preview" aria-hidden="true">
+                        <span class="contact-map-cluster {preview.className}">
+                          {#if preview.count}
+                            <span
+                              class="map-cluster-portraits"
+                              data-count={preview.count}
+                              style="--preview-count: {preview.count}"
+                            >
+                              {#each ['A', 'B', 'C', 'D'].slice(0, preview.count) as initial, i}
+                                <span
+                                  class="map-cluster-face"
+                                  style="--face-index: {i}; --marker-color: var(--google-blue)"
+                                  >{initial}</span
+                                >
+                              {/each}
+                            </span>
+                          {/if}
+                          <span class="map-cluster-count">{preview.badge}</span>
+                        </span>
+                      </span>
+                      <strong>{option.label}</strong>
+                      <span class="map-group-description">{option.detail}</span>
+                      {#if groupStyle === option.value}
+                        <span
+                          class="material-symbols-outlined map-group-selected"
+                          aria-hidden="true">check_circle</span
+                        >
+                      {/if}
+                    </button>
+                  {/each}
+                </div>
+              </fieldset>
               <p class="map-help">
-                Single circles show up to four people. One face uses a + badge for additional
-                contacts; other counts include everyone in the group.
+                Portrait previews use Faces markers. The badge counts everyone, or additional
+                contacts when showing one face.
               </p>
               <MapToggle label="Group nearby contacts" bind:checked={clustered} /><MapToggle
                 label="Always show names"
@@ -2268,6 +2429,9 @@
                               : 'Address search result'}</strong
                           >
                           <p>{active.location.label || 'Saved location'}</p>
+                          {#if active.location.source !== 'manual'}<p>
+                              Provider: {addressSearchSourceLabel(active.location.source)}
+                            </p>{/if}
                         </div>
                       </div>{/if}
                     <label class="map-address-query"
@@ -2278,10 +2442,12 @@
                     >
                     <button
                       class="secondary-btn"
-                      disabled={locating || !lookupReady || !lookupText.trim()}
+                      disabled={placing || locating || !lookupReady || !lookupText.trim()}
                       onclick={lookup}
                       ><span class="material-symbols-outlined" aria-hidden="true">search</span
-                      >{locating ? 'Searching…' : 'Search address'}</button
+                      >{locating
+                        ? `Searching ${searchProviderLabel}…`
+                        : `Search with ${searchProviderLabel}`}</button
                     >
                     {#if !lookupReady}<p class="map-help">
                         Add an address-search key in Map settings to search online.
@@ -2289,10 +2455,13 @@
                     {#if lookupFinished && !candidates.length && !active.location}<p
                         class="map-help"
                       >
-                        No matches. Try adding the postcode or country, choose another provider, or
-                        place the location on the map.
+                        No matches from {searchProviderLabel}. Try adding the postcode or country,
+                        choose another provider, or place the location on the map.
                       </p>{/if}
                     {#if candidates[0]?.query}<p class="map-lookup-details">
+                        <strong
+                          >Results from {addressSearchSourceLabel(candidates[0].source)}</strong
+                        >
                         <strong>Address sent to provider</strong>
                         <span>{candidates[0].query}</span>
                         <span>Country filter: {candidates[0].country_filter || 'None'}</span>
@@ -2306,9 +2475,10 @@
                       </p>{/if}
                     {#each candidates as candidate}<button
                         class="map-candidate"
-                        disabled={locating}
+                        disabled={placing || locating}
                         onclick={() => save(candidate)}
                         ><strong>{candidate.label || 'Unnamed result'}</strong>
+                        <span>Provider: {addressSearchSourceLabel(candidate.source)}</span>
                         <span
                           >{candidate.result_type
                             ? addressKindLabel(candidate.result_type) + ' result · '
@@ -2335,6 +2505,7 @@
                       <label
                         >Latitude<input
                           aria-label="Pin latitude"
+                          disabled={placing}
                           oninput={() => {
                             coordinatesDirty = true;
                           }}
@@ -2344,6 +2515,7 @@
                       ><label
                         >Longitude<input
                           aria-label="Pin longitude"
+                          disabled={placing}
                           oninput={() => {
                             coordinatesDirty = true;
                           }}
@@ -2354,18 +2526,19 @@
                     </div>
                     <button
                       class="secondary-btn"
+                      disabled={placing || locating}
+                      bind:this={placeButton}
                       aria-pressed={placing}
-                      onclick={() => {
-                        placing = !placing;
-                      }}
-                      >{placing
-                        ? 'Click a position on the map'
-                        : 'Choose a point on the map'}</button
+                      onclick={startPlacement}
+                      ><span class="material-symbols-outlined" aria-hidden="true">add_location_alt</span>
+                      {placing ? 'Placing pin…' : 'Place pin on map'}</button
                     >
+                    {#if placing}<p class="map-help">Choose a point on the map, then confirm it in the map panel. Your saved location stays unchanged until you confirm.</p>{/if}
+                    {#if placementSaved}<p class="map-placement-saved" role="status"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>{provider === 'google' ? 'Location set for this session.' : 'Location saved.'}</p>{/if}
                     <div class="map-person-actions">
                       <button
                         class="secondary-btn map-save-location"
-                        disabled={locating || !validCoordinates(latitude, longitude)}
+                        disabled={placing || locating || !validCoordinates(latitude, longitude)}
                         onclick={() =>
                           save({
                             latitude: Number(latitude),
@@ -2375,7 +2548,7 @@
                           })}>Save location</button
                       >{#if active.location}<button
                           class="secondary-btn"
-                          disabled={locating}
+                          disabled={placing || locating}
                           onclick={() => save(null)}>Remove location</button
                         >{/if}
                     </div>
@@ -2420,17 +2593,31 @@
         {:else}
           <div class="map-panel-heading">
             <div>
-              <h2>{clusterRows ? 'Contacts in this group' : 'Contacts'}</h2>
+              <h2 class:map-group-heading={!!clusterRows}>
+                {clusterRows
+                  ? isSameAddressGroup(clusterRows)
+                    ? 'Contacts at this address'
+                    : 'Contacts at this location'
+                  : changesOnly
+                    ? 'People who moved'
+                    : 'Contacts'}
+              </h2>
               <p>
-                {listed.length}
-                {listed.length === 1 ? 'address' : 'addresses'} · {listedLocated} on the map
+                {#if clusterRows}
+                  {new Set(listed.map((row) => row.resource_name)).size} contacts
+                  {isSameAddressGroup(clusterRows) ? 'share this address' : 'at this location'}
+                {:else}
+                  {listed.length}
+                  {listed.length === 1 ? 'address' : 'addresses'} · {listedLocated} on the map
+                {/if}
               </p>
+              {#if clusterRows && isSameAddressGroup(clusterRows)}<p class="map-group-address">{clusterRows[0]?.address}</p>{/if}
             </div>
             {#if clusterRows}<button
                 class="secondary-btn"
                 onclick={() => {
                   clusterRows = null;
-                }}>Show everyone</button
+                }}>Show all contacts</button
               >{/if}
           </div>
           <div class="map-result-summary" aria-live="polite">
@@ -2451,14 +2638,18 @@
             {#if !loading && !listed.length}<div class="map-list-empty">
                 <span class="material-symbols-outlined" aria-hidden="true">person_search</span>
                 <h2>
-                  {rows.length
-                    ? 'No contacts match these filters'
-                    : 'No postal addresses in this snapshot'}
+                  {changesOnly
+                    ? 'No people moved in this capture'
+                    : rows.length
+                      ? 'No contacts match these filters'
+                      : 'No postal addresses in this snapshot'}
                 </h2>
                 <p>
-                  {rows.length
-                    ? 'Clear your filters or choose different labels to see more contacts.'
-                    : 'Choose another snapshot to explore earlier addresses.'}
+                  {changesOnly
+                    ? 'Use the timeline to explore address changes, or browse all contacts.'
+                    : rows.length
+                      ? 'Clear your filters or choose different labels to see more contacts.'
+                      : 'Choose another snapshot to explore earlier addresses.'}
                 </p>
                 {#if filterCount}<button class="secondary-btn" onclick={resetFilters}
                     >Clear filters</button
@@ -2497,7 +2688,7 @@
         {/if}
       </div>
     </aside>
-    <div class="contact-map-stage">
+    <div class="contact-map-stage" class:map-placing={placing}>
       <div
         class="contact-map-canvas"
         class:map-fallback-hidden={googleActive}
@@ -2509,16 +2700,19 @@
         <GoogleContactMap
           apiKey={googleKey}
           mapId={googleMapId}
-          dark={mapTheme === 'system' ? dark : mapTheme === 'dark'}
-          rows={located}
+          {dark}
+          rows={placing ? [] : located}
+          {placing}
+          previewPoint={draftPoint}
           {movements}
           {selected}
           {markerStyle}
           {groupStyle}
           {clustered}
           {showNames}
-          {showTrails}
-          {showDirection}
+          showTrails={showTrails || changesOnly || playing}
+          showDirection={showDirection || changesOnly || playing}
+          movedResources={[...movedPeople]}
           {showScale}
           colour={color}
           colours={{ ...autoColors, ...colors }}
@@ -2529,14 +2723,7 @@
             selected = '';
             sideTab = 'contacts';
           }}
-          onpoint={(point) => {
-            if (placing) {
-              latitude = point.latitude.toFixed(6);
-              longitude = point.longitude.toFixed(6);
-              coordinatesDirty = true;
-              placing = false;
-            }
-          }}
+          onpoint={previewPoint}
           onready={(controller) => {
             googleController = controller;
           }}
@@ -2617,13 +2804,102 @@
             }}>Use offline outline</button
           >
         </div>{/if}
-      {#if placing}<div class="map-loading-chip" role="status">
-          Choose a point on the map, then save the location.
-        </div>{:else if loading}<div class="map-loading-chip" role="status">
+      {#if placing && active}<section class="map-placement-panel" aria-label="Place location pin" aria-busy={locating}>
+          <div class="map-placement-heading">
+            <span class="material-symbols-outlined" aria-hidden="true">{draftPoint ? 'location_on' : 'add_location_alt'}</span>
+            <h3>{draftPoint ? 'Confirm this location' : 'Place a pin'}</h3>
+          </div>
+          <p class="map-placement-contact">{active.display_name}</p>
+          <p class="map-placement-address">{active.address}</p>
+          <div class="map-placement-status" role="status" aria-live="polite">
+            {#if draftPoint}
+              <strong>{draftPoint.latitude.toFixed(6)}, {draftPoint.longitude.toFixed(6)}</strong>
+              <p>The pin marks your selection. Click elsewhere to move it.</p>
+            {:else}
+              <p>Click the map to mark the location. Drag to pan and zoom in for precision.</p>
+            {/if}
+          </div>
+          {#if provider === 'google'}<p class="map-help">Saved for this session only.</p>{/if}
+          {#if locationError}<p class="map-error" role="alert">{locationError}</p>{/if}
+          <div class="map-placement-actions">
+            <button class="secondary-btn" disabled={locating} onclick={cancelPlacement}>Cancel</button>
+            <button class="secondary-btn map-save-location" disabled={!draftPoint || locating} onclick={confirmPlacement}>{locating ? 'Saving…' : 'Use this location'}</button>
+          </div>
+        </section>{:else if loading}<div class="map-loading-chip" role="status">
           Loading recorded addresses…
         </div>{/if}
     </div>
   </div>
+  <section class="map-changes" aria-label="Location changes" aria-busy={loading}>
+    <div class="map-changes-heading">
+      <button
+        class="text-btn"
+        aria-expanded={changesOpen}
+        onclick={() => (changesOpen = !changesOpen)}
+      >
+        <span class="material-symbols-outlined" aria-hidden="true"
+          >{changesOpen ? 'expand_less' : 'expand_more'}</span
+        >
+        <strong>Location changes</strong>
+      </button>
+      <span class="map-changes-period"
+        >{loadedSequence !== null && snapshots.findIndex((s) => s.sequence === loadedSequence) > 0
+          ? `${date(snapshots[snapshots.findIndex((s) => s.sequence === loadedSequence) - 1].committed_at)} → ${date(snapshots.find((s) => s.sequence === loadedSequence)!.committed_at)}`
+          : 'First capture · starting locations'}</span
+      >
+      <button
+        class="secondary-btn"
+        aria-pressed={changesOnly}
+        onclick={() => {
+          changesOnly = !changesOnly;
+          playing = false;
+          selected = '';
+        }}>{changesOnly ? 'Browse all contacts' : 'Show only people who moved'}</button
+      >
+    </div>
+    {#if changesOpen}
+      <div class="map-changes-summary" role="status">
+        {#if loading}Loading changes…{:else if error}Changes unavailable. Choose another capture or
+          retry.
+        {:else if index <= 0}This is the starting capture. Step forward or play to see who changed
+          address.
+        {:else}<strong
+            >{movedPeople.size}
+            {movedPeople.size === 1 ? 'person' : 'people'} changed address</strong
+          >
+          <span
+            >Compared with the previous capture{filterCount ? ' · current filters applied' : ''}.
+            New and removed addresses are not counted as moves.</span
+          >{/if}
+      </div>
+      {#if stepChanges.length && !error}
+        <div class="map-changes-list">
+          {#each stepChanges as move (rowId(move.after))}
+            <button
+              class="map-change-row"
+              onclick={() => {
+                playing = false;
+                choose(move.after);
+              }}
+            >
+              <strong
+                >{move.after.display_name}<small>{addressKindLabel(move.after.address_type)}</small
+                ></strong
+              >
+              <span><small>From</small>{move.before.address}</span>
+              <span><small>To</small>{move.after.address}</span>
+              <span class="map-change-location"
+                >{movementPath(move) ? 'View on map' : 'Location needed'}</span
+              >
+            </button>
+          {/each}
+        </div>
+      {:else if !loading && !error && index > 0}<p class="map-changes-empty">
+          No address moves in this capture{filterCount ? ' match your filters' : ''}. Step forward
+          to continue.
+        </p>{/if}
+    {/if}
+  </section>
   <footer class="map-time-controls">
     <button
       class="icon-btn"
@@ -2631,6 +2907,8 @@
       disabled={index <= 0 || loading}
       onclick={() => {
         playing = false;
+        changesOnly = true;
+        selected = '';
         sequence = snapshots[index - 1].sequence;
       }}><span class="material-symbols-outlined">skip_previous</span></button
     >
@@ -2639,6 +2917,9 @@
       aria-label={playing ? 'Pause snapshot playback' : 'Play snapshot history'}
       disabled={snapshots.length < 2}
       onclick={() => {
+        changesOnly = true;
+        changesOpen = true;
+        selected = '';
         if (!playing && index === snapshots.length - 1) sequence = snapshots[0].sequence;
         playing = !playing;
       }}><span class="material-symbols-outlined">{playing ? 'pause' : 'play_arrow'}</span></button
@@ -2649,6 +2930,8 @@
       disabled={index < 0 || index >= snapshots.length - 1 || loading}
       onclick={() => {
         playing = false;
+        changesOnly = true;
+        selected = '';
         sequence = snapshots[index + 1].sequence;
       }}><span class="material-symbols-outlined">skip_next</span></button
     >
@@ -2662,6 +2945,8 @@
         disabled={!snapshots.length}
         oninput={(e) => {
           playing = false;
+          changesOnly = true;
+          selected = '';
           sequence = snapshots[Number(e.currentTarget.value)].sequence;
         }}
       /><span>{snapshots.length} captures</span></label

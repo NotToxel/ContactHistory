@@ -13,15 +13,15 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     if (!condition) throw Error(message);
   };
   const checkGroupStyles = async (provider: string) => {
-    await setValue('[aria-label="Group display"]', 'number');
+    await click('.map-group-option[data-value="number"]');
     await waitFor(
-      `!!document.querySelector('.contact-map-cluster') && [...document.querySelectorAll('.contact-map-cluster')].every(c=>!c.querySelector('.map-cluster-face') && /^\\d+$/.test(c.querySelector('.map-cluster-count').textContent))`,
+      `!!document.querySelector('.contact-map-cluster:not(.map-group-preview *)') && [...document.querySelectorAll('.contact-map-cluster:not(.map-group-preview *)')].every(c=>!c.querySelector('.map-cluster-face:not(.map-group-preview *)') && /^\\d+$/.test(c.querySelector('.map-cluster-count:not(.map-group-preview *)').textContent))`,
       provider + ' number-only groups still contain faces',
     );
     await screenshot('map-' + provider + '-number-only');
-    await setValue('[aria-label="Group display"]', 'single');
+    await click('.map-group-option[data-value="single"]');
     await waitFor(
-      `[...document.querySelectorAll('.contact-map-cluster')].some(c=>c.querySelectorAll('.map-cluster-face').length===1 && c.querySelector('.map-cluster-count').textContent==='+'+(parseInt(c.getAttribute('aria-label'))-1))`,
+      `[...document.querySelectorAll('.contact-map-cluster:not(.map-group-preview *)')].some(c=>c.querySelectorAll('.map-cluster-face:not(.map-group-preview *)').length===1 && c.querySelector('.map-cluster-count:not(.map-group-preview *)').textContent==='+'+(parseInt(c.getAttribute('aria-label'))-1))`,
       provider + ' single-face group did not show the additional-contact count',
     );
     assert(
@@ -50,6 +50,11 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   );
   assert((await count()) === 0, 'Address lookup ran before setup');
   await tab('map');
+  assert(
+    await evaluate(`!document.querySelector('[aria-label="Map theme"]') && document.querySelectorAll('.map-group-option').length===4 && document.querySelectorAll('.map-group-option[aria-pressed="true"]').length===1`),
+    'Appearance must follow the app and show four group previews',
+  );
+  await screenshot('map-appearance-dark');
   assert(
     await evaluate(
       `document.querySelector('[aria-label="Show address-change trails"]').getAttribute('aria-checked')==='false' && document.querySelector('[aria-label="Show movement direction"]').getAttribute('aria-checked')==='false' && document.querySelector('[aria-label="Show movement direction"]').disabled`,
@@ -139,17 +144,20 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     'Clearing text reset the matching option',
   );
   await click('.map-clear-filters');
-  await category('Labels');
-  await click('[aria-label="Include label Family"]');
+  await tab('labels');
+  await click('[aria-label="Include Family"]');
+  await tab('contacts');
   await waitFor(
     `document.querySelectorAll('.map-address-row').length===2`,
-    'Search panel label include failed',
+    'Labels panel include failed',
   );
-  await chip('Action', 'exclude');
-  await click('[aria-label="Exclude label Family"]');
+  await tab('labels');
+  await click('[aria-label="Family actions"]');
+  await clickText('.map-label-action-menu button', 'Hide contacts with this label');
+  await tab('contacts');
   await waitFor(
     `document.querySelectorAll('.map-address-row').length===1 && document.querySelector('.map-address-row').textContent.includes('Ben Example')`,
-    'Search panel label exclusion failed',
+    'Labels panel exclusion failed',
   );
   await click('.map-clear-filters');
   await category('Contacts');
@@ -169,8 +177,6 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   await screenshot('map-search-options-dark');
   await category('Text');
   await screenshot('map-filter-chips-text');
-  await category('Labels');
-  await screenshot('map-filter-chips-labels');
   await category('Contacts');
   await evaluate(`document.documentElement.dataset.theme='light'`);
   await call('Emulation.setDeviceMetricsOverride', {
@@ -305,24 +311,28 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     `document.querySelectorAll('.contact-map-marker.names').length===2`,
     'Name markers did not render',
   );
+  assert(await evaluate(`getComputedStyle(document.querySelector('.contact-map-marker.names')).fontFamily.includes('Inter')`), 'Marker names must use the app font');
+  await screenshot('map-name-markers');
   await setValue('[aria-label="Map markers"]', 'faces');
+  await evaluate(`window.__mapSharedAddress=true`);
   await setValue('[aria-label="Map snapshot"]', '1');
   await clickText('.map-heading-actions button', 'Fit everyone');
   await waitFor(
-    `!![...document.querySelectorAll('.map-cluster-count')].find(node=>node.textContent==='2')`,
+    `!![...document.querySelectorAll('.map-cluster-count:not(.map-group-preview *)')].find(node=>node.textContent==='2')`,
     'Shared addresses did not cluster',
   );
   await evaluate(
-    `[...document.querySelectorAll('.map-cluster-count')].find(node=>node.textContent==='2').closest('.contact-map-cluster').click()`,
+    `[...document.querySelectorAll('.map-cluster-count:not(.map-group-preview *)')].find(node=>node.textContent==='2').closest('.contact-map-cluster:not(.map-group-preview *)').click()`,
   );
   await waitFor(
-    `!!document.querySelector('.map-panel-heading h2')?.textContent.includes('Contacts in this group') && document.querySelectorAll('.map-address-row').length===2`,
+    `!!document.querySelector('h2.map-group-heading')?.textContent.includes('Contacts at this address') && document.querySelectorAll('.map-address-row').length===2`,
     'Cluster click did not show the group',
   );
   await screenshot('map-workspace-stacked-group');
-  await clickText('.map-panel-heading button', 'Show everyone');
+  await clickText('.map-panel-heading button', 'Show all contacts');
   await tab('map');
   await clickText('.map-check', 'Group nearby contacts');
+  await evaluate(`window.__mapSharedAddress=false`);
   await setValue('[aria-label="Map snapshot"]', '3');
   await waitFor(
     `document.querySelectorAll('.contact-map-marker.faces').length===2`,
@@ -412,7 +422,7 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   );
   await tab('contacts');
   await setValue('[aria-label="Address to locate"]', '10 Corrected Street, London, GB', 'input');
-  await clickText('.map-pin-editor button', 'Search address');
+  await clickText('.map-pin-editor button', 'Search with Geoapify');
   await waitFor(
     `window.__historyCalls.some(c=>c.cmd==='map_lookup_address'&&c.args.refresh===true&&c.args.address==='10 Corrected Street, London, GB')`,
     'Fresh edited-address search was not submitted',
@@ -558,6 +568,14 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   // Earlier regeneration deliberately returned the same synthetic point for
   // every address. Give this capture a distinct session correction to test a move.
   await pickPerson('Ada Example');
+  await tab('map');
+  assert(await evaluate(`!document.querySelector('[aria-label="Map detail"]')`), 'Google Maps must not show an ineffective detail control');
+  await setValue('[aria-label="Map markers"]', 'pins');
+  await waitFor(`!!document.querySelector('.google-contact-map .contact-map-marker.pins.chosen')`, 'Selected Google pin did not render');
+  assert(await evaluate(`(()=>{const pin=document.querySelector('.google-contact-map .pins.chosen');const check=getComputedStyle(pin,'::after');return check.transform!=='none' && check.backgroundPosition==='50% 50%';})()`), 'Selected pin check must be centered');
+  await screenshot('map-selected-google-pin');
+  await setValue('[aria-label="Map markers"]', 'faces');
+  await tab('contacts');
   await setValue('[aria-label="Pin latitude"]', '55.9533', 'input');
   await setValue('[aria-label="Pin longitude"]', '-3.1883', 'input');
   await clickText('.map-pin-editor button', 'Save location');
@@ -590,18 +608,34 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   await tab('map');
   await clickText('.map-check', 'Group nearby contacts');
   await waitFor(
-    `!!document.querySelector('.google-contact-map .contact-map-cluster')&&!document.querySelector('.google-map-error')`,
+    `!!document.querySelector('.google-contact-map .contact-map-cluster:not(.map-group-preview *)')&&!document.querySelector('.google-map-error')`,
     'Google marker clustering did not render',
   );
   await checkGroupStyles('google');
-  await setValue('[aria-label="Group display"]', 'stacked');
+  // Exercise the actual clusterer at the map's upper zoom limit. Previously its
+  // default zoom cutoff exposed coincident individual pins with no group count.
+  await evaluate(`window.__googleMap.setZoom(19)`);
   await waitFor(
-    `!!document.querySelector('.google-contact-map .stacked-preview')`,
+    `!!document.querySelector('.google-contact-map .contact-map-cluster') && !document.querySelector('.google-map-error')`,
+    'Shared Google pins lost their group at maximum zoom',
+  );
+  await screenshot('map-google-shared-pin-max-zoom');
+  await click('.google-contact-map .contact-map-cluster');
+  await waitFor(
+    `!!document.querySelector('.map-group-heading') && document.querySelectorAll('.map-address-row').length===2`,
+    'Maximum-zoom shared pin did not open both contacts',
+  );
+  await clickText('.map-panel-heading button', 'Show all contacts');
+  await tab('map');
+  await evaluate(`window.__googleMap.setZoom(2)`);
+  await click('.map-group-option[data-value="stacked"]');
+  await waitFor(
+    `!!document.querySelector('.google-contact-map .stacked-preview:not(.map-group-preview *)')`,
     'Google stacked portraits did not render',
   );
-  await setValue('[aria-label="Group display"]', 'combined');
+  await click('.map-group-option[data-value="combined"]');
   await waitFor(
-    `!!document.querySelector('.google-contact-map .split-preview')`,
+    `!!document.querySelector('.google-contact-map .split-preview:not(.map-group-preview *)')`,
     'Google combined portraits did not render',
   );
   await clickText('.map-check', 'Group nearby contacts');
@@ -627,7 +661,7 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     )),
     'Google results leaked into persisted preferences',
   );
-  await tab('contacts');
+  await pickPerson('Cleo Example');
   await waitFor(
     `document.querySelector('.map-saved-location')?.textContent.includes('Synthetic Google address')`,
     'Google result was not shown in the location editor',
@@ -646,6 +680,7 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     `!document.querySelector('.map-saved-location')?.textContent.includes('Synthetic Google address')&&document.querySelector('[aria-label="Pin latitude"]')?.value!=='53.111'`,
     'Switching providers did not restore archive locations and clear Google editor values',
   );
+  await click('[aria-label="Close map contact"]');
   await tab('map');
   await setValue('[aria-label="Address search provider"]', 'geoapify');
   assert(
@@ -667,33 +702,19 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     'Large label set did not load',
   );
   await click('.map-search-options-trigger');
-  await category('Labels');
   assert(
-    await evaluate(`document.querySelectorAll('.map-filter-label-choices button').length===6`),
-    'Large label sets must stay on a compact page',
+    await evaluate(`Array.from(document.querySelectorAll('.map-filter-categories button'), button => button.textContent.trim()).join(',')==='Text,Contacts'`),
+    'Search filters must leave label selection in the Labels panel',
   );
-  await evaluate(
-    `window.__firstLabelPage=document.querySelector('.map-filter-label-choices').textContent`,
-  );
-  await click('[aria-label="Next labels"]');
-  assert(
-    await evaluate(
-      `document.querySelector('.map-filter-label-choices').textContent!==window.__firstLabelPage`,
-    ),
-    'Label paging did not change the chips',
-  );
-  await setValue('[aria-label="Find labels in search filters"]', 'Community 40', 'input');
+  await setValue('[aria-label="Search map labels"]', 'Community 40', 'input');
   await waitFor(
-    `document.querySelectorAll('.map-filter-label-choices button').length===1 && document.querySelector('.map-filter-label-choices').textContent.includes('Community 40')`,
-    'Label search did not reset paging and find a later label',
+    `document.querySelectorAll('.map-label-option').length===1 && document.querySelector('.map-label-option').textContent.includes('Community 40')`,
+    'Labels panel search did not find a later label',
   );
-  await setValue('[aria-label="Find labels in search filters"]', '', 'input');
-  await screenshot('map-filter-chips-many-labels');
-  assert(
-    await evaluate(
-      `document.querySelector('.map-search-options').getBoundingClientRect().height<230 && getComputedStyle(document.querySelector('.map-search-options')).overflowY==='visible'`,
-    ),
-    'Label chips expanded too far or introduced a scrollbar',
+  await setValue('[aria-label="Search map labels"]', '', 'input');
+  await waitFor(
+    `document.querySelectorAll('.map-label-option').length===52`,
+    'Clearing label search did not restore all labels',
   );
   await click('[aria-label="Close search filters"]');
   assert(
@@ -705,21 +726,21 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   await screenshot('map-workspace-many-labels-dark');
   await clickText('.map-heading-actions button', 'Fit everyone');
   await waitFor(
-    `[...document.querySelectorAll('.map-cluster-count')].some(node=>Number(node.textContent)>=50)`,
+    `[...document.querySelectorAll('.map-cluster-count:not(.map-group-preview *)')].some(node=>Number(node.textContent)>=50)`,
     'Dense shared addresses did not form a bounded group',
   );
   assert(
     await evaluate(
-      `(()=>{const p=document.querySelector('.split-preview .map-cluster-portraits[data-count="4"]');if(!p)return false;const faces=[...p.children].map(f=>f.getBoundingClientRect());return faces.length===4&&faces[0].top===faces[1].top&&faces[2].top>faces[0].top&&faces[0].left===faces[2].left;})()`,
+      `(()=>{const p=document.querySelector('.split-preview:not(.map-group-preview *) .map-cluster-portraits:not(.map-group-preview *)[data-count="4"]');if(!p)return false;const faces=[...p.children].map(f=>f.getBoundingClientRect());return faces.length===4&&faces[0].top===faces[1].top&&faces[2].top>faces[0].top&&faces[0].left===faces[2].left;})()`,
     ),
     'Combined group portraits did not form four quarters',
   );
   await screenshot('map-workspace-combined-quarters');
   await tab('map');
   await checkGroupStyles('leaflet');
-  await setValue('[aria-label="Group display"]', 'stacked');
+  await click('.map-group-option[data-value="stacked"]');
   await waitFor(
-    `!!document.querySelector('.stacked-preview')`,
+    `!!document.querySelector('.stacked-preview:not(.map-group-preview *)')`,
     'Stacked group setting did not apply',
   );
   assert(
@@ -730,22 +751,26 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   );
   assert(
     await evaluate(
-      `(()=>{const cluster=[...document.querySelectorAll('.map-cluster-count')].find(node=>Number(node.textContent)>=50).closest('.contact-map-cluster');const box=cluster.getBoundingClientRect();return cluster.querySelectorAll('.map-cluster-face').length<=3&&[...cluster.querySelectorAll('.map-cluster-face')].every(face=>{const rect=face.getBoundingClientRect();return rect.left>=box.left&&rect.right<=box.right&&rect.top>=box.top&&rect.bottom<=box.bottom;});})()`,
+      `(()=>{const cluster=[...document.querySelectorAll('.map-cluster-count:not(.map-group-preview *)')].find(node=>Number(node.textContent)>=50).closest('.contact-map-cluster:not(.map-group-preview *)');const box=cluster.getBoundingClientRect();return cluster.querySelectorAll('.map-cluster-face:not(.map-group-preview *)').length<=3&&[...cluster.querySelectorAll('.map-cluster-face:not(.map-group-preview *)')].every(face=>{const rect=face.getBoundingClientRect();return rect.left>=box.left&&rect.right<=box.right&&rect.top>=box.top&&rect.bottom<=box.bottom;});})()`,
     ),
     'Stacked face previews overflow their group',
   );
   await evaluate(
-    `[...document.querySelectorAll('.map-cluster-count')].find(node=>Number(node.textContent)>=50).closest('.contact-map-cluster').click()`,
+    `[...document.querySelectorAll('.map-cluster-count:not(.map-group-preview *)')].find(node=>Number(node.textContent)>=50).closest('.contact-map-cluster:not(.map-group-preview *)').click()`,
   );
+  await tab('contacts');
   await waitFor(
     `document.querySelectorAll('.map-address-row').length>=50`,
-    'Dense group did not open a browsable contact list',
+    'Dense nearby contacts disappeared from the contact list',
+  );
+  assert(
+    !(await evaluate(`!!document.querySelector('.map-group-heading')`)),
+    'Nearby contacts with different addresses opened the shared-address sidebar',
   );
   await screenshot('map-workspace-dense-group');
   await tab('map');
-  await setValue('[aria-label="Group display"]', 'combined');
+  await click('.map-group-option[data-value="combined"]');
   await tab('contacts');
-  await clickText('.map-panel-heading button', 'Show everyone');
   await tab('labels');
   await evaluate(`document.documentElement.dataset.theme='light'`);
   await screenshot('map-workspace-many-labels-light');
@@ -756,6 +781,8 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     mobile: false,
   });
   await screenshot('map-workspace-native-size');
+  await tab('map');
+  await screenshot('map-appearance-light-native');
   assert(
     !(await evaluate(`document.documentElement.scrollWidth>innerWidth+1`)),
     'Native-size workspace overflows',

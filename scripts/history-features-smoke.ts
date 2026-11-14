@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runMapChecks } from './map-workspace-checks';
+import { runPlacementChecks } from './map-placement-checks';
+import { runTimelineChecks } from './map-timeline-checks';
 
 // Run after bun run build: bun run scripts/history-features-smoke.ts
 // Production frontend, mocked IPC, synthetic contacts, isolated browser profile.
@@ -320,6 +322,11 @@ function installFixtures() {
         case 'map_regeneration_addresses':
           return [...new Map(captures.flatMap((capture)=>mapRows(capture.sequence)).map((row)=>[row.address_key,{...row,avatar:null}])).values()];
         case 'map_snapshot':
+          if (w.__mapSharedAddress) {
+            const rows = mapRows(args.sequence);
+            rows[1] = { ...rows[1], address: rows[0].address, address_key: rows[0].address_key, location: rows[0].location };
+            return rows;
+          }
           return w.__mapDense
             ? [
                 ...mapRows(args.sequence),
@@ -350,6 +357,7 @@ function installFixtures() {
             ),
           }));
         case 'map_save_location':
+          if (w.__placementSaveFail) throw Error('Synthetic save failure');
           saved[args.address] = args.location;
           return null;
         case 'map_lookup_address':
@@ -426,6 +434,15 @@ try {
     `document.querySelectorAll('.contact-row').length===3`,
     'Synthetic contacts did not render',
   );
+  if (process.argv.includes('--timeline-only')) {
+    results.timeline = await runTimelineChecks({ click, clickText, setValue, evaluate, waitFor, screenshot, call });
+    if (exceptions.length) throw Error(JSON.stringify(exceptions));
+    console.log(JSON.stringify(results, null, 2));
+  } else if (process.argv.includes('--placement-only')) {
+    results.placement = await runPlacementChecks({ click, clickText, setValue, evaluate, waitFor, screenshot, call });
+    if (exceptions.length) throw Error(JSON.stringify(exceptions));
+    console.log(JSON.stringify(results, null, 2));
+  } else {
   if (!process.argv.includes('--map-only')) {
     await click('.contact-row');
     await waitFor(
@@ -739,6 +756,7 @@ try {
       ),
     );
     console.log(JSON.stringify(results, null, 2));
+  }
   }
 } catch (error) {
   if (ws?.readyState === WebSocket.OPEN) await screenshot('failure').catch(() => {});

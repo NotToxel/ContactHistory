@@ -14,9 +14,27 @@ import {
   automaticLocation,
   assignLabelColours,
   addressKindLabel,
+  addressSearchSourceLabel,
   regenerationAddresses,
+  isSameAddressGroup,
+  isSameLocationGroup,
   type MapAddress,
 } from '../src/lib/contact-map';
+
+test('search confirmation uses the returned source and hides custom provider credentials', () => {
+  expect(addressSearchSourceLabel('Google Maps · session only')).toBe('Google Maps');
+  expect(addressSearchSourceLabel('MapTiler · https://www.maptiler.com/copyright/')).toBe(
+    'MapTiler',
+  );
+  expect(addressSearchSourceLabel('Geoapify · https://www.geoapify.com/')).toBe('Geoapify');
+  expect(addressSearchSourceLabel('https://photon.komoot.io/api/')).toBe(
+    'Photon (photon.komoot.io)',
+  );
+  expect(addressSearchSourceLabel('https://user:secret@search.example.test/api/?key=private')).toBe(
+    'Photon (search.example.test)',
+  );
+  expect(addressSearchSourceLabel('')).toBe('Unknown provider');
+});
 const row = (overrides: Partial<MapAddress> = {}): MapAddress => ({
   resource_name: 'people/a',
   display_name: 'Alex',
@@ -28,6 +46,27 @@ const row = (overrides: Partial<MapAddress> = {}): MapAddress => ({
   location: null,
   avatar: null,
   ...overrides,
+});
+test('sidebar groups require distinct contacts with the same archived address', () => {
+  const first = row();
+  const second = row({ resource_name: 'people/b' });
+  expect(isSameAddressGroup([first, second])).toBe(true);
+  expect(isSameAddressGroup([first, row({ resource_name: 'people/b', address_key: 'nearby' })])).toBe(false);
+  expect(isSameAddressGroup([first, first])).toBe(false);
+  expect(isSameAddressGroup([])).toBe(false);
+  expect(isSameAddressGroup([row({ address_key: '' }), row({ resource_name: 'people/b', address_key: '' })])).toBe(false);
+});
+
+test('shared pins include different address text but require the same coordinates and distinct contacts', () => {
+  const location = { latitude: 51.5, longitude: -0.1, label: '', source: 'manual' };
+  const first = row({ location });
+  const second = row({ resource_name: 'people/b', address_key: 'different', location: { ...location } });
+  expect(isSameLocationGroup([first, second])).toBe(true);
+  expect(isSameLocationGroup([first, { ...second, location: { ...location, latitude: 51.501 } }])).toBe(false);
+  expect(isSameLocationGroup([first, { ...second, location: { ...location, longitude: -0.101 } }])).toBe(false);
+  expect(isSameLocationGroup([first, row({ resource_name: 'people/b' })])).toBe(false);
+  expect(isSameLocationGroup([first, first])).toBe(false);
+  expect(isSameLocationGroup([])).toBe(false);
 });
 test('label all matching, exclusions, photo and location filters intersect', () => {
   const family = 'contactGroups/family';

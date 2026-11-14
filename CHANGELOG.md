@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.1 — 2026-11-14
+
+### Improved
+
+- Preview and reposition manually placed map pins before confirming, with cancellation and retry after a failed save.
+- Show address movements during snapshot playback, keep existing pins visible while loading, and stop playback when a snapshot fails to load.
+- Refine map controls, shared-address groups, Google Maps clusters, and provider labels; follow the app theme for map appearance.
+
+### Fixed
+
+- Detect address label changes and repeated-address additions or removals correctly in contact comparisons.
+- Keep map playback controls and the footer visible at the default desktop window size.
+
+### Verification
+
+- Extend map workspace checks and add dedicated pin-placement, timeline, and cluster regression coverage.
+
 ## 0.4.0 — 2026-11-10
 
 ### Added

@@ -4,10 +4,13 @@
   import {
     loadGoogleMaps,
     GoogleMapsReloadRequiredError,
+    GOOGLE_MAP_MAX_ZOOM as maxZoom,
     type GoogleMapController,
   } from './google-maps';
   import {
     clusterPortraitLayout,
+    isSameAddressGroup,
+    isSameLocationGroup,
     movementPath,
     type AddressMovement,
     type GroupStyle,
@@ -19,6 +22,7 @@
     dark,
     rows,
     movements,
+    movedResources = [],
     selected,
     markerStyle,
     groupStyle,
@@ -36,12 +40,15 @@
     onready,
     onviewport,
     onexternal,
+    placing = false,
+    previewPoint = null,
   }: {
     apiKey: string;
     mapId: string;
     dark: boolean;
     rows: MapAddress[];
     movements: AddressMovement[];
+    movedResources?: string[];
     selected: string;
     markerStyle: 'faces' | 'names' | 'pins';
     groupStyle: GroupStyle;
@@ -65,6 +72,8 @@
       east: number;
     }) => void;
     onexternal: (url: string) => void;
+    placing?: boolean;
+    previewPoint?: { latitude: number; longitude: number } | null;
   } = $props();
   let host: HTMLDivElement;
   let map: google.maps.Map | undefined;
@@ -82,6 +91,10 @@
     { marker: google.maps.marker.AdvancedMarkerElement; element: HTMLElement }
   >();
   let markerRevision = $state(0);
+  let markerConfiguration = '';
+  let markerRun = 0;
+  const markerSignatures = new Map<string, string>();
+  const markerRows = new Map<google.maps.marker.AdvancedMarkerElement, MapAddress>();
   const initials = (name: string) =>
     name
       .split(/\s+/)
@@ -118,6 +131,7 @@
     const preview = clusterPortraitLayout(people.length, groupStyle);
     element.className = `contact-map-cluster ${markerStyle === 'faces' ? preview.className : ''}`;
     element.setAttribute('aria-label', `${people.length} contacts. Select to explore this group.`);
+    element.title = `${people.length} contacts in this group. Select to explore.`;
     const portraits = document.createElement('div');
     portraits.className = 'map-cluster-portraits';
     portraits.style.setProperty('--preview-count', String(preview.count));
@@ -169,7 +183,7 @@
           clickableIcons: false,
           gestureHandling: 'greedy',
           minZoom: 1,
-          maxZoom: 19,
+          maxZoom,
           scaleControl: showScale,
         });
         map = instance;
@@ -220,7 +234,7 @@
             }
           },
           zoomBy: (amount) =>
-            instance.setZoom(Math.max(1, Math.min(19, (instance.getZoom() ?? 2) + amount))),
+            instance.setZoom(Math.max(1, Math.min(maxZoom, (instance.getZoom() ?? 2) + amount))),
           center: () => {
             const p = instance.getCenter();
             return p ? { latitude: p.lat(), longitude: p.lng() } : null;
@@ -239,9 +253,18 @@
     return () => {
       disposed = true;
       onready(null);
+      markerRun++;
       markerGroup?.clearMarkers();
       markerGroup?.setMap(null);
       markerGroup = undefined;
+      for (const { marker } of contactMarkers.values()) {
+        google.maps.event.clearInstanceListeners(marker);
+        marker.map = null;
+      }
+      contactMarkers.clear();
+      markerRows.clear();
+      markerSignatures.clear();
+      markerConfiguration = '';
       if (map) {
         google.maps.event.clearInstanceListeners(map);
         map = undefined;
@@ -252,6 +275,30 @@
     const value = showScale;
     generation;
     if (map) map.setOptions({ scaleControl: value });
+  });
+  $effect(() => {
+    const active = placing;
+    generation;
+    map?.setOptions({ draggableCursor: active ? 'crosshair' : undefined });
+  });
+  $effect(() => {
+    const point = placing ? previewPoint : null;
+    generation;
+    if (!map || !point) return;
+    const content = document.createElement('span');
+    content.className = 'material-symbols-outlined map-draft-pin';
+    content.textContent = 'location_on';
+    const marker = new google.maps.marker.AdvancedMarkerElement({
+      map,
+      position: { lat: point.latitude, lng: point.longitude },
+      content,
+      title: 'Selected location · not yet saved',
+      zIndex: 2000,
+      anchorTop: '-92%',
+    });
+    return () => {
+      marker.map = null;
+    };
   });
   $effect(() => {
     const data = rows,
@@ -266,20 +313,55 @@
     if (!map || loading || error) return;
     const instance = map;
     const chosen = untrack(() => selected);
-    let disposed = false;
+    const run = ++markerRun;
     let markers: google.maps.marker.AdvancedMarkerElement[] = [];
     let group: MarkerClusterer | undefined;
     let drawingStage = 'load the contact marker library';
     untrack(() => {
       void (async () => {
         const { MarkerClusterer } = await import('@googlemaps/markerclusterer');
-        if (disposed) return;
+        if (run !== markerRun || map !== instance) return;
         if (authenticationFailed) return;
         drawingStage = 'create contact markers';
-        const markerRows = new Map<google.maps.marker.AdvancedMarkerElement, MapAddress>();
+        const configuration = JSON.stringify([generation, style, groupStyle, cluster, names]);
+        if (configuration !== markerConfiguration) {
+          markerGroup?.clearMarkers();
+          markerGroup?.setMap(null);
+          markerGroup = undefined;
+          for (const { marker } of contactMarkers.values()) {
+            google.maps.event.clearInstanceListeners(marker);
+            marker.map = null;
+          }
+          contactMarkers.clear();
+          markerSignatures.clear();
+          markerRows.clear();
+          markerConfiguration = configuration;
+        }
+        const keep = new Set(data.filter((row) => row.location).map(rowId));
+        for (const [id, { marker }] of contactMarkers) {
+          if (!keep.has(id)) {
+            markerGroup?.removeMarker(marker, true);
+            marker.map = null;
+            google.maps.event.clearInstanceListeners(marker);
+            markerRows.delete(marker);
+            markerSignatures.delete(id);
+            contactMarkers.delete(id);
+          }
+        }
         markers = data
           .filter((row) => row.location)
           .map((row) => {
+            const id = rowId(row);
+            const signature = JSON.stringify([row, colour(row)]);
+            const existing = contactMarkers.get(id);
+            if (existing && markerSignatures.get(id) === signature) return existing.marker;
+            if (existing) {
+              markerGroup?.removeMarker(existing.marker, true);
+              existing.marker.map = null;
+              google.maps.event.clearInstanceListeners(existing.marker);
+              markerRows.delete(existing.marker);
+            }
+            markerSignatures.set(id, signature);
             const content = avatar(row);
             if (names && style !== 'names') {
               const wrapper = document.createElement('div');
@@ -316,11 +398,13 @@
             return marker;
           });
         markerRevision++;
-        if (cluster) {
+        if (cluster && !markerGroup) {
           drawingStage = 'group contact markers';
           group = new MarkerClusterer({
             map: instance,
             markers,
+            // Supercluster defaults to 16; keep shared pins grouped through the map's final zoom.
+            algorithmOptions: { maxZoom },
             renderer: {
               render: (cluster) => {
                 const people = [
@@ -347,11 +431,19 @@
               const people = (cluster.markers ?? [])
                 .map((marker) => markerRows.get(marker as google.maps.marker.AdvancedMarkerElement))
                 .filter((row): row is MapAddress => !!row);
-              ongroup(people);
-              if (cluster.bounds) instance.fitBounds(cluster.bounds, 60);
+              if (
+                isSameAddressGroup(people) ||
+                isSameLocationGroup(people) ||
+                (instance.getZoom() ?? 0) >= maxZoom
+              )
+                ongroup(people);
+              else if (cluster.bounds) instance.fitBounds(cluster.bounds, 60);
             },
           });
           markerGroup = group;
+        } else if (cluster) {
+          markerGroup!.addMarkers(markers, true);
+          markerGroup!.render();
         } else {
           drawingStage = 'place contact markers';
           markers.forEach((marker) => {
@@ -359,21 +451,10 @@
           });
         }
       })().catch(() => {
-        if (!disposed && !authenticationFailed)
+        if (run === markerRun && !authenticationFailed)
           error = `Could not ${drawingStage} on Google Maps. Retry the map.`;
       });
     });
-    return () => {
-      disposed = true;
-      group?.clearMarkers();
-      group?.setMap(null);
-      if (markerGroup === group) markerGroup = undefined;
-      markers.forEach((marker) => {
-        google.maps.event.clearInstanceListeners(marker);
-        marker.map = null;
-      });
-      contactMarkers.clear();
-    };
   });
   $effect(() => {
     const changes = movements,
@@ -434,6 +515,10 @@
     markerRevision;
     for (const [id, { marker, element }] of contactMarkers) {
       element.classList.toggle('chosen', id === chosen);
+      element.classList.toggle(
+        'moved',
+        movedResources.includes(markerRows.get(marker)?.resource_name ?? ''),
+      );
       marker.zIndex = id === chosen ? 1000 : undefined;
     }
   });
