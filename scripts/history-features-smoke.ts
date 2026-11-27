@@ -325,6 +325,13 @@ function installFixtures() {
           if (w.__mapSharedAddress) {
             const rows = mapRows(args.sequence);
             rows[1] = { ...rows[1], address: rows[0].address, address_key: rows[0].address_key, location: rows[0].location };
+            for (let index = 2; index < w.__mapSharedAddress; index++) {
+              rows.push({
+                ...rows[0],
+                resource_name: 'people/shared-address-' + index,
+                display_name: 'Example Contact ' + (index + 1),
+              });
+            }
             return rows;
           }
           return w.__mapDense

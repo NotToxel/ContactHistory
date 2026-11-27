@@ -24,6 +24,12 @@ export async function runTimelineChecks(io: Record<string, (...args: any[]) => P
     `document.querySelectorAll('.map-address-row').length===1`,
     'Unchanged contacts leaked into movement view',
   );
+  const mapBounds = () =>
+    evaluate(`JSON.stringify(document.querySelector('.contact-map-stage').getBoundingClientRect())`);
+  const toggleChanges = () => click('[aria-controls="map-changes-drawer"]');
+  const closedBounds = await mapBounds();
+  await toggleChanges();
+  assert((await mapBounds()) === closedBounds, 'Opening Location changes resized or moved the map');
   assert(
     await evaluate(
       `document.querySelector('.map-change-row').textContent.includes('Ada Example') && document.querySelector('.map-changes-summary').textContent.replace(/\\s+/g,' ').includes('1 person')`,
@@ -31,6 +37,60 @@ export async function runTimelineChecks(io: Record<string, (...args: any[]) => P
     'Movement overview is incorrect',
   );
   await screenshot('timeline-moves-dark');
+  await call('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  });
+  await click('.map-search-options-trigger');
+  await click('.map-change-row');
+  await waitFor(
+    `document.querySelector('#map-changes-drawer').hidden && document.querySelector('.map-search-options').hidden && !!document.querySelector('.map-move-replay-dot') && !!document.querySelector('.map-person-panel')`,
+    'Selecting a move did not open the contact and start the trail animation',
+  );
+  const firstPath = await evaluate(
+    `document.querySelector('.map-move-replay-route').getAttribute('d')`,
+  );
+  await waitFor(
+    `!document.querySelector('.map-move-replay-dot') && document.querySelector('.map-move-replay-route.is-complete')?.getAttribute('d')!==${JSON.stringify(firstPath)} && !!document.querySelector('.map-move-replay-route.is-complete')`,
+    'The movement trail did not reach its destination',
+  );
+  await screenshot('timeline-replayed-move');
+  await call('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  });
+  await toggleChanges();
+  await click('.map-change-row');
+  await waitFor(
+    `!!document.querySelector('.map-move-replay-route.is-complete') && !document.querySelector('.map-move-replay-dot')`,
+    'Reduced-motion replay did not show the completed trail directly',
+  );
+  await call('Emulation.setDeviceMetricsOverride', {
+    width: 1050, height: 600, deviceScaleFactor: 1, mobile: false,
+  });
+  await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+  const compactBounds = await mapBounds();
+  await evaluate(`document.querySelector('[aria-controls="map-changes-drawer"]').click()`);
+  await evaluate(`document.querySelector('.map-search-options-trigger').click()`);
+  await clickText('.map-filter-categories button', 'Contacts');
+  const expandedBounds = await mapBounds();
+  assert(
+    expandedBounds === compactBounds,
+    `Expanding both panels moved the compact map: ${compactBounds} → ${expandedBounds}`,
+  );
+  assert(
+    await evaluate(`(()=>{const panel=document.querySelector('.map-person-panel');const tray=document.querySelector('.map-changes-drawer').getBoundingClientRect();const filters=document.querySelector('.map-search-options').getBoundingClientRect();panel.scrollTop=panel.scrollHeight;const bounds=panel.getBoundingClientRect();const save=panel.querySelector('.map-save-location').getBoundingClientRect();return panel.scrollTop>0&&save.bottom<=bounds.bottom&&tray.left>=bounds.right&&filters.left>=bounds.right&&tray.top>=filters.bottom;})()`),
+    'Expanded controls obscured the details or made the location editor unreachable',
+  );
+  await screenshot('timeline-compact-expanded');
+  await clickText('.map-detail-tabs button', 'History');
+  await waitFor(`!!document.querySelector('.map-history-list')`, 'History could not open');
+  await clickText('.map-detail-tabs button', 'Notes');
+  await waitFor(`document.querySelector('.map-detail-tabs button[aria-pressed="true"]').textContent.trim()==='Notes'`, 'Notes could not open');
+  await clickText('.map-detail-tabs button', 'Location');
+  await click('[aria-label="Close search filters"]');
+  await click('[aria-label="Close map contact"]');
+  await call('Emulation.setDeviceMetricsOverride', {
+    width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false,
+  });
   await clickText('.map-changes button', 'Browse all contacts');
   await waitFor(
     `document.querySelectorAll('.map-address-row').length===3`,
@@ -100,6 +160,19 @@ export async function runTimelineChecks(io: Record<string, (...args: any[]) => P
     'Google timeline did not show moves only',
   );
   await screenshot('timeline-google');
+  await call('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  });
+  await click('.map-change-row');
+  await waitFor(
+    `!!document.querySelector('.google-contact-map .map-move-replay-dot')`,
+    'Google Maps did not start replaying the move',
+  );
+  await waitFor(
+    `!document.querySelector('.google-contact-map .map-move-replay-dot') && window.__googleLines.some(line=>line.options.map&&line.options.strokeWeight===4&&line.options.path.length===2&&line.options.path[0].lat!==line.options.path[1].lat)`,
+    'Google Maps did not render the selected move',
+  );
+  await toggleChanges();
   await evaluate(`document.documentElement.dataset.theme='light'`);
   await call('Emulation.setDeviceMetricsOverride', {
     width: 980,

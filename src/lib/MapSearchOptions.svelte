@@ -10,6 +10,7 @@
     favorites = $bindable(false),
     notes = $bindable(false),
     inView = $bindable(false),
+    open = $bindable(false),
     types,
   }: {
     scope?: NonNullable<MapFilters['searchScope']>;
@@ -20,9 +21,9 @@
     favorites?: boolean;
     notes?: boolean;
     inView?: boolean;
+    open?: boolean;
     types: string[];
   } = $props();
-  let open = $state(false);
   let category = $state('text');
   let trigger: HTMLButtonElement;
   let panel: HTMLElement;

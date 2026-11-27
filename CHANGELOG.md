@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.2 — 2026-11-27
+
+### Improved
+
+- Preview up to four portraits at a shared map pin, open individual contacts, or view the full group in the sidebar.
+- Replay individual address moves on the map and show the completed trail immediately when reduced motion is enabled.
+
+### Fixed
+
+- Keep the map in place while filter chips and Location changes expand, and keep Location, History, and Notes accessible in the scrollable contact pane.
+- Correct clipping and selection rings on portrait markers, and prevent outgoing Google Maps clusters from overlapping their replacements.
+
 ## 0.4.1 — 2026-11-14
 
 ### Improved

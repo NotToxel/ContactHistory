@@ -191,6 +191,25 @@ export function installGoogleMapsFixture() {
     setMap(map: any) {
       this.options.map = map;
     }
+    setPath(path: any) {
+      this.options.path = path;
+    }
+  }
+  class InfoWindow {
+    constructor(private options: { content: HTMLElement }) {}
+    open({ map }: { map: FakeMap }) {
+      map.host.append(this.options.content);
+    }
+    close() {
+      this.options.content.remove();
+      event.trigger(this, 'close');
+    }
+    addListener(name: string, fn: Function) {
+      return event.addListener(this, name, fn);
+    }
+  }
+  class Size {
+    constructor(public width: number, public height: number) {}
   }
   class Geocoder {
     async geocode(request: any) {
@@ -214,6 +233,8 @@ export function installGoogleMapsFixture() {
     LatLngBounds,
     OverlayView,
     Polyline,
+    InfoWindow,
+    Size,
     Geocoder,
     marker: { AdvancedMarkerElement },
     ColorScheme: { DARK: 'DARK', LIGHT: 'LIGHT' },

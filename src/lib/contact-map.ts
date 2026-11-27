@@ -35,7 +35,8 @@ export type GroupStyle = 'combined' | 'stacked' | 'number' | 'single';
 
 export function clusterPortraitLayout(count: number, style: GroupStyle) {
   return {
-    className: style === 'number' ? '' : style === 'stacked' ? 'stacked-preview' : 'split-preview',
+    className:
+      style === 'number' ? 'number-preview' : `${style === 'combined' ? 'split' : style}-preview`,
     count: Math.min(
       style === 'number' ? 0 : style === 'single' ? 1 : style === 'combined' ? 4 : 3,
       count,

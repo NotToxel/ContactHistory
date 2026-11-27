@@ -8,6 +8,16 @@
   import MapLabelActions from '../../lib/MapLabelActions.svelte';
   import MapSearchOptions from '../../lib/MapSearchOptions.svelte';
   import GoogleContactMap from '../../lib/GoogleContactMap.svelte';
+  import { animateMapMovement } from '../../lib/map-movement-replay';
+  import {
+    contactMarkerContent,
+    groupMarkerContent,
+    groupMarkerKey,
+    groupPopupContent,
+    highlightGroupMarker,
+    mapInitials as initials,
+    markerVisualMatches,
+  } from '../../lib/map-marker-content';
   import { geocodeGoogleAddress, type GoogleMapController } from '../../lib/google-maps';
   import mapTilerLogoDark from '../../assets/maptiler-white.png';
   import mapTilerLogoLight from '../../assets/maptiler-dark.png';
@@ -16,6 +26,7 @@
     mapApi,
     clusterPortraitLayout,
     isSameAddressGroup,
+    isSameLocationGroup,
     type GroupStyle,
     filterMapAddresses,
     movementTrails,
@@ -38,6 +49,7 @@
     type MapAddress,
     type MapLocation,
     type AddressObservation,
+    type AddressMovement,
   } from '../../lib/contact-map';
   import 'leaflet/dist/leaflet.css';
   import 'leaflet.markercluster/dist/MarkerCluster.css';
@@ -48,10 +60,9 @@
   let L: typeof Leaflet;
   let map: Leaflet.Map | undefined;
   let markers: Leaflet.LayerGroup | undefined;
-  const contactMarkers = new Map<string, { marker: Leaflet.Marker; element: HTMLElement }>();
+  const contactMarkers = new Map<string, { marker: ContactMarker; element: HTMLElement }>();
   let markerRevision = $state(0);
   let markerConfiguration = '';
-  const markerSignatures = new Map<string, string>();
   let trails: Leaflet.LayerGroup | undefined;
   let world: Leaflet.GeoJSON | undefined;
   let tiles: Leaflet.TileLayer | undefined;
@@ -64,6 +75,7 @@
   let loading = $state(false);
   let error = $state('');
   let query = $state('');
+  let filtersOpen = $state(false);
   let searchScope = $state<NonNullable<MapFilters['searchScope']>>('all');
   let searchMatch = $state<NonNullable<MapFilters['searchMatch']>>('phrase');
   let searchInput: HTMLInputElement;
@@ -79,6 +91,9 @@
   let sideTab = $state<'contacts' | 'labels' | 'map'>('contacts');
   let detailTab = $state<'location' | 'history' | 'notes'>('location');
   let clusterRows = $state<MapAddress[] | null>(null);
+  type GroupPoint = { latitude: number; longitude: number };
+  let groupPreview = $state.raw<{ rows: MapAddress[]; point: GroupPoint } | null>(null);
+  let groupHeading = $state<HTMLHeadingElement>();
   let lookupText = $state('');
   let editingKey = '';
   let coordinatesDirty = false;
@@ -226,7 +241,10 @@
   }
   let playing = $state(false);
   let changesOnly = $state(false);
-  let changesOpen = $state(true);
+  let changesOpen = $state(false);
+  let changesToggle = $state<HTMLButtonElement>();
+  let contactBack = $state<HTMLButtonElement>();
+  let replayRequest = $state.raw<{ move: AddressMovement; snapshot: number | null } | null>(null);
   let loadedSequence = $state<number | null>(null);
   let speed = $state(1800);
   let limit = $state(80);
@@ -272,6 +290,16 @@
     ),
   );
   const movedPeople = $derived(new Set(stepChanges.map((move) => move.after.resource_name)));
+  const replay = $derived(
+    replayRequest &&
+      replayRequest.snapshot === sequence &&
+      !placing &&
+      !playing &&
+      selected === rowId(replayRequest.move.after) &&
+      stepChanges.some((move) => rowId(move.after) === selected)
+      ? replayRequest
+      : null,
+  );
   const mapRows = $derived(
     changesOnly ? scopedRows.filter((row) => movedPeople.has(row.resource_name)) : scopedRows,
   );
@@ -310,6 +338,22 @@
   });
   const located = $derived(mapRows.filter((r) => r.location));
   const active = $derived(mappedRows.find((r) => rowId(r) === selected));
+  function visibleGroupMembers(members: MapAddress[]) {
+    const ids = new Set(members.map(rowId));
+    return located.filter((row) => ids.has(rowId(row)));
+  }
+  const popupRows = $derived.by(() => {
+    if (!groupPreview || placing || !clustered) return [];
+    const members = visibleGroupMembers(groupPreview.rows);
+    return new Set(members.map((row) => row.resource_name)).size > 1 ? members : [];
+  });
+  const highlightedGroup = $derived(
+    popupRows.length
+      ? groupMarkerKey(popupRows, rowId)
+      : sideTab === 'contacts' && !selected && clusterRows
+        ? groupMarkerKey(visibleGroupMembers(clusterRows), rowId)
+        : '',
+  );
   const listed = $derived(
     clusterRows
       ? visible.filter((row) => clusterRows!.some((member) => rowId(member) === rowId(row)))
@@ -562,7 +606,7 @@
       regenError = '';
     };
   });
-  type ContactMarker = Leaflet.Marker & { contactRow?: MapAddress };
+  type ContactMarker = Leaflet.Marker & { contactRow: MapAddress };
   function clusterContacts(group: Leaflet.MarkerCluster): MapAddress[] {
     return group
       .getAllChildMarkers()
@@ -570,36 +614,16 @@
       .filter((row): row is MapAddress => !!row);
   }
   function clusterIcon(group: Leaflet.MarkerCluster) {
-    const people = [
-      ...new Map(clusterContacts(group).map((row) => [row.resource_name, row])).values(),
-    ];
-    const element = document.createElement('div');
-    const preview = clusterPortraitLayout(people.length, groupStyle);
-    element.className = `contact-map-cluster${markerStyle === 'faces' ? ` ${preview.className}` : ''}`;
-    element.setAttribute('aria-label', `${people.length} contacts. Select to explore this group.`);
-    const count = textNode(markerStyle === 'faces' ? preview.badge : String(people.length));
-    count.className = 'map-cluster-count';
-    element.append(count);
-    if (markerStyle === 'faces' && preview.count > 0) {
-      const portraits = document.createElement('div');
-      portraits.className = 'map-cluster-portraits';
-      portraits.style.setProperty('--preview-count', String(preview.count));
-      portraits.dataset.count = String(preview.count);
-      people.slice(0, preview.count).forEach((row, index) => {
-        const face = document.createElement('span');
-        face.className = 'map-cluster-face';
-        face.style.setProperty('--face-index', String(index));
-        face.style.setProperty('--marker-color', color(row));
-        if (row.avatar?.startsWith('data:image/')) {
-          const img = document.createElement('img');
-          img.src = row.avatar;
-          img.alt = '';
-          face.append(img);
-        } else face.textContent = initials(row.display_name);
-        portraits.append(face);
-      });
-      element.prepend(portraits);
-    }
+    const members = clusterContacts(group);
+    const key = groupMarkerKey(members, rowId);
+    const element = groupMarkerContent(
+      members,
+      markerStyle,
+      groupStyle,
+      color,
+      key,
+      key === untrack(() => highlightedGroup),
+    );
     return L.divIcon({
       html: element,
       className: 'contact-map-cluster-icon',
@@ -617,15 +641,6 @@
       west: bounds.getWest(),
       east: bounds.getEast(),
     };
-  }
-  function initials(name: string) {
-    return name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((n) => n[0])
-      .join('')
-      .toUpperCase();
   }
   function textNode(text: string) {
     const node = document.createElement('span');
@@ -718,6 +733,7 @@
         updateViewport();
         trails = L.layerGroup().addTo(map);
         map.on('click', (event: Leaflet.LeafletMouseEvent) => {
+          closeGroupPopup();
           previewPoint({ latitude: event.latlng.lat, longitude: event.latlng.lng });
         });
         observer = new ResizeObserver(() => map?.invalidateSize());
@@ -788,6 +804,7 @@
       photoFilter = 'all';
       ungrouped = false;
       clusterRows = null;
+      closeGroupPopup();
       manualAddresses.clear();
       autoColors = {};
       geocoder = 'maptiler';
@@ -912,6 +929,7 @@
           untrack(() => colors),
         );
         clusterRows = null;
+        closeGroupPopup();
         remember();
         if (followResource && !untrack(() => changesOnly)) {
           const matches = items.filter(
@@ -1150,7 +1168,6 @@
         markers?.remove();
         markers = undefined;
         contactMarkers.clear();
-        markerSignatures.clear();
         markerConfiguration = configuration;
       }
       const fresh = !markers;
@@ -1166,39 +1183,29 @@
           })
         : L.layerGroup();
       const keep = new Set(data.map(rowId));
+      const remove: Leaflet.Marker[] = [];
+      const add: Leaflet.Marker[] = [];
       for (const [id, entry] of contactMarkers) {
-        if (!keep.has(id)) {
-          markers.removeLayer(entry.marker);
-          contactMarkers.delete(id);
-          markerSignatures.delete(id);
-        }
+        if (keep.has(id)) continue;
+        remove.push(entry.marker);
+        contactMarkers.delete(id);
       }
       for (const row of data) {
         const id = rowId(row);
-        const signature = JSON.stringify([row, color(row)]);
+        const ring = color(row);
         const existing = contactMarkers.get(id);
-        if (existing && markerSignatures.get(id) === signature) continue;
-        if (existing) markers.removeLayer(existing.marker);
-        markerSignatures.set(id, signature);
-        const point = row.location!;
-        const el = document.createElement('div');
-        el.className = `contact-map-marker ${style}${rowId(row) === chosen ? ' chosen' : ''}`;
-        el.style.setProperty('--marker-color', color(row));
-        if (style === 'faces' && row.avatar?.startsWith('data:image/')) {
-          const img = document.createElement('img');
-          img.src = row.avatar;
-          img.alt = '';
-          el.append(img);
-        } else {
-          const name = document.createElement('span');
-          name.textContent =
-            style === 'names'
-              ? row.display_name
-              : style === 'pins'
-                ? ''
-                : initials(row.display_name);
-          el.append(name);
+        if (
+          existing &&
+          markerVisualMatches(existing.marker.contactRow, row) &&
+          existing.element.style.getPropertyValue('--marker-color') === ring
+        ) {
+          existing.marker.contactRow = row;
+          continue;
         }
+        if (existing) remove.push(existing.marker);
+        const point = row.location!;
+        const el = contactMarkerContent(row, style, ring);
+        el.classList.toggle('chosen', id === chosen);
         const marker = L.marker([point.latitude, point.longitude], {
           icon: L.divIcon({
             html: el,
@@ -1209,9 +1216,9 @@
           title: `${row.display_name} · ${addressKindLabel(row.address_type)}: ${row.address}`,
           alt: row.display_name,
           zIndexOffset: rowId(row) === chosen ? 1000 : 0,
-        });
-        (marker as ContactMarker).contactRow = row;
-        contactMarkers.set(rowId(row), { marker, element: el });
+        }) as ContactMarker;
+        marker.contactRow = row;
+        contactMarkers.set(id, { marker, element: el });
         marker.bindTooltip(
           textNode(`${row.display_name} · ${addressKindLabel(row.address_type)}`),
           {
@@ -1221,22 +1228,34 @@
           },
         );
         marker.on('click', () => {
-          choose(row);
+          choose(marker.contactRow);
         });
-        markers.addLayer(marker);
+        add.push(marker);
       }
-      markers.addTo(map!);
-      markerRevision++;
+      if (markers instanceof L.MarkerClusterGroup) {
+        if (remove.length) markers.removeLayers(remove);
+        if (add.length) markers.addLayers(add);
+      } else {
+        remove.forEach((marker) => markers!.removeLayer(marker));
+        add.forEach((marker) => markers!.addLayer(marker));
+      }
+      if (!map!.hasLayer(markers)) markers.addTo(map!);
+      if (remove.length || add.length) markerRevision++;
       if (cluster && fresh)
         markers.on('clusterclick', (event: Leaflet.LeafletEvent) => {
           const group = (event as Leaflet.LeafletEvent & { layer: Leaflet.MarkerCluster }).layer;
           const members = clusterContacts(group);
-          if (isSameAddressGroup(members)) {
-            clusterRows = members;
-            selected = '';
-            sideTab = 'contacts';
-            group.spiderfy();
-          } else group.zoomToBounds({ padding: [48, 48], maxZoom: 17 });
+          if (
+            isSameAddressGroup(members) ||
+            isSameLocationGroup(members) ||
+            map!.getZoom() >= map!.getMaxZoom()
+          ) {
+            const point = group.getLatLng();
+            showGroup(members, { latitude: point.lat, longitude: point.lng });
+          } else {
+            closeGroupPopup();
+            group.zoomToBounds({ padding: [48, 48], maxZoom: map!.getMaxZoom() });
+          }
         });
       if (fitNext && data.length) {
         fitNext = false;
@@ -1245,20 +1264,50 @@
     });
   });
   $effect(() => {
+    const point = groupPreview?.point;
+    const members = popupRows;
+    colors;
+    autoColors;
+    if (!ready || !map || googleActive || !point || !members.length) return;
+    const content = untrack(() =>
+      groupPopupContent(members, color, choose, openPreviewGroup, closeGroupPopup),
+    );
+    const popup = L.popup({
+      className: 'map-group-leaflet-popup',
+      closeButton: false,
+      closeOnClick: false,
+      maxWidth: 256,
+      minWidth: 180,
+      offset: [0, -30],
+      autoPanPadding: [16, 16],
+    })
+      .setLatLng([point.latitude, point.longitude])
+      .setContent(content)
+      .openOn(map);
+    popup.on('remove', closeGroupPopup);
+    return () => {
+      popup.off('remove', closeGroupPopup);
+      popup.remove();
+    };
+  });
+  $effect(() => {
+    const key = highlightedGroup;
+    if (ready && !googleActive) highlightGroupMarker(host, key);
+  });
+  $effect(() => {
     const chosen = selected;
+    const showMoves = showTrails || changesOnly || playing;
+    const moved = movedPeople;
     markerRevision;
     for (const [id, { marker, element }] of contactMarkers) {
       element.classList.toggle('chosen', id === chosen);
-      element.classList.toggle(
-        'moved',
-        movedPeople.has((marker as ContactMarker).contactRow?.resource_name ?? ''),
-      );
+      element.classList.toggle('moved', showMoves && moved.has(marker.contactRow.resource_name));
       marker.setZIndexOffset(id === chosen ? 1000 : 0);
     }
   });
   $effect(() => {
     const changes = movements;
-    const show = showTrails || changesOnly || playing;
+    const show = !replay && (showTrails || changesOnly || playing);
     const direction = showDirection || changesOnly || playing;
     colors;
     autoColors;
@@ -1314,6 +1363,47 @@
     });
     return () => trails?.clearLayers();
   });
+  $effect(() => {
+    const move = replay?.move;
+    if (!ready || !map || googleActive || !move) return;
+    const path = movementPath(move);
+    if (!path) return;
+    const layer = L.layerGroup().addTo(map);
+    const stroke = 'var(--google-blue)';
+    const route = L.polyline([path[0]], {
+      className: 'map-move-replay-route',
+      color: stroke,
+      weight: 4,
+      interactive: false,
+    }).addTo(layer);
+    L.circleMarker(path[0], {
+      className: 'map-move-replay-origin',
+      radius: 6,
+      color: stroke,
+      fillColor: 'var(--google-surface)',
+      fillOpacity: 1,
+      interactive: false,
+    }).addTo(layer);
+    const dot = L.marker(path[0], {
+      icon: L.divIcon({ className: 'map-move-replay-dot', iconSize: [14, 14], iconAnchor: [7, 7] }),
+      interactive: false,
+      keyboard: false,
+      zIndexOffset: 1500,
+    }).addTo(layer);
+    const stop = animateMapMovement(path, (point, finished) => {
+      route.setLatLngs([path[0], point]);
+      if (finished) {
+        route.getElement()?.classList.add('is-complete');
+        layer.removeLayer(dot);
+      } else {
+        dot.setLatLng(point);
+      }
+    });
+    return () => {
+      stop?.();
+      layer.remove();
+    };
+  });
 
   $effect(() => {
     const data = located,
@@ -1330,7 +1420,7 @@
     const show = showTrails;
     ready;
     googleController;
-    if (show && chosen && changes.length)
+    if (show && !replay && chosen && changes.length)
       untrack(() => fitRows([chosen, ...changes.flatMap((move) => [move.before, move.after])]));
   });
 
@@ -1386,15 +1476,18 @@
     fitNext = false;
     fitRows(mappedRows.filter((row) => row.groups.includes(id)));
   }
-  function choose(row: MapAddress) {
+  function choose(row: MapAddress, focusMap = true) {
     if (placing) {
       if (row.location) previewPoint(row.location);
       return;
     }
+    closeGroupPopup();
+    replayRequest = null;
     sideTab = 'contacts';
     selected = rowId(row);
     followResource = row.resource_name;
     followType = row.address_type;
+    if (!focusMap) return;
     if (googleActive) {
       googleController?.focus(row);
       return;
@@ -1403,6 +1496,45 @@
       map?.setView([row.location.latitude, row.location.longitude], Math.max(map.getZoom(), 10), {
         animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       });
+  }
+  function replayMove(move: AddressMovement) {
+    playing = false;
+    changesOpen = false;
+    filtersOpen = false;
+    const path = movementPath(move);
+    choose(move.after, !path);
+    void tick().then(() => contactBack?.focus({ preventScroll: true }));
+    if (!path) return;
+    fitRows(
+      googleActive
+        ? [move.before, move.after]
+        : [
+            move.before,
+            { ...move.after, location: { ...move.after.location!, longitude: path[1][1] } },
+          ],
+    );
+    replayRequest = { move, snapshot: sequence };
+  }
+  function closeGroupPopup() {
+    groupPreview = null;
+  }
+  function showGroup(members: MapAddress[], point: GroupPoint) {
+    if (placing || !members.length) return;
+    if (new Set(members.map((row) => row.resource_name)).size === 1) {
+      choose(members[0]);
+      return;
+    }
+    groupPreview = { rows: members, point };
+  }
+  function openPreviewGroup() {
+    if (!popupRows.length) return;
+    clusterRows = popupRows;
+    closeGroupPopup();
+    selected = '';
+    followResource = '';
+    limit = 80;
+    sideTab = 'contacts';
+    void tick().then(() => groupHeading?.focus({ preventScroll: true }));
   }
   function toggleGroup(id: string) {
     selectedGroups = selectedGroups.includes(id)
@@ -1413,6 +1545,7 @@
   }
   function resetFilters() {
     clusterRows = null;
+    closeGroupPopup();
     query = '';
     searchScope = 'all';
     searchMatch = 'phrase';
@@ -1428,7 +1561,6 @@
     favorites = false;
     withNotes = false;
     inView = false;
-    fitNext = true;
   }
   function providerChanged() {
     if (provider !== 'google' && geocoder === 'google')
@@ -1564,9 +1696,19 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (event.key === 'Escape' && placing) {
-      event.preventDefault();
-      cancelPlacement();
+    if (event.key === 'Escape') {
+      if (placing) {
+        event.preventDefault();
+        cancelPlacement();
+      } else if (
+        changesOpen &&
+        event.target instanceof Element &&
+        event.target.closest('.map-changes')
+      ) {
+        event.preventDefault();
+        changesOpen = false;
+        changesToggle?.focus();
+      }
     }
   }}
 />
@@ -1636,6 +1778,7 @@
         >{/if}
     </div>
     <MapSearchOptions
+      bind:open={filtersOpen}
       bind:scope={searchScope}
       bind:match={searchMatch}
       bind:addressType
@@ -1646,100 +1789,101 @@
       bind:inView
       {types}
     />
-    {#if filterCount}<button class="secondary-btn map-clear-filters" onclick={resetFilters}
-        ><span class="material-symbols-outlined" aria-hidden="true">filter_alt_off</span>Clear
-        filters<span class="map-filter-total">{filterCount}</span></button
+    <button
+      class="secondary-btn map-clear-filters"
+      class:empty={!filterCount}
+      disabled={!filterCount}
+      onclick={resetFilters}
+      ><span class="material-symbols-outlined" aria-hidden="true">filter_alt_off</span>Clear filters<span
+        class="map-filter-total">{filterCount}</span
+      ></button
+    >
+  </div>
+  <div class="map-active-rules" aria-label="Active map filters">
+    {#if addressType !== 'all'}<button
+        onclick={() => (addressType = 'all')}
+        aria-label="Clear address type filter"
+        >{addressKindLabel(addressType)} addresses<span
+          class="material-symbols-outlined"
+          aria-hidden="true">close</span
+        ></button
+      >{/if}
+    {#if locationFilter !== 'all'}<button
+        onclick={() => (locationFilter = 'all')}
+        aria-label="Clear location status filter"
+        >{locationFilter === 'located' ? 'On the map' : 'Awaiting location'}<span
+          class="material-symbols-outlined"
+          aria-hidden="true">close</span
+        ></button
+      >{/if}
+    {#if photoFilter !== 'all'}<button
+        onclick={() => (photoFilter = 'all')}
+        aria-label="Clear photo filter"
+        >{photoFilter === 'with' ? 'With a photo' : 'Without a photo'}<span
+          class="material-symbols-outlined"
+          aria-hidden="true">close</span
+        ></button
+      >{/if}
+    {#if searchScope !== 'all'}<button
+        onclick={() => (searchScope = 'all')}
+        aria-label="Search all fields"
+        >Search: {searchScope}<span class="material-symbols-outlined" aria-hidden="true">close</span
+        ></button
+      >{/if}
+    {#if searchMatch !== 'phrase'}<button
+        onclick={() => (searchMatch = 'phrase')}
+        aria-label="Restore exact phrase matching"
+        >{searchMatch === 'all' ? 'All words' : 'Any word'}<span
+          class="material-symbols-outlined"
+          aria-hidden="true">close</span
+        ></button
+      >{/if}
+    {#each selectedGroups as id}<button
+        onclick={() => {
+          selectedGroups = selectedGroups.filter((value) => value !== id);
+        }}
+        ><span
+          class="map-colour-dot"
+          style={`--label-color:${colors[id] ?? autoColors[id] ?? labelColour(id)}`}
+        ></span>{groups.find((group) => group.resource_name === id)?.name ?? 'Selected label'}<span
+          class="material-symbols-outlined"
+          aria-hidden="true">close</span
+        ></button
+      >{/each}
+    {#each excludedGroups as id}<button
+        onclick={() => {
+          excludedGroups = excludedGroups.filter((value) => value !== id);
+        }}
+        >Hidden: {groups.find((group) => group.resource_name === id)?.name ?? 'Label'}<span
+          class="material-symbols-outlined"
+          aria-hidden="true">close</span
+        ></button
+      >{/each}
+    {#if ungrouped}<button
+        onclick={() => {
+          ungrouped = false;
+        }}
+        >Without labels<span class="material-symbols-outlined" aria-hidden="true">close</span
+        ></button
+      >{/if}
+    {#if favorites}<button
+        onclick={() => {
+          favorites = false;
+        }}>Favourites<span class="material-symbols-outlined" aria-hidden="true">close</span></button
+      >{/if}
+    {#if withNotes}<button
+        onclick={() => {
+          withNotes = false;
+        }}>With notes<span class="material-symbols-outlined" aria-hidden="true">close</span></button
+      >{/if}
+    {#if inView}<button
+        onclick={() => {
+          inView = false;
+        }}
+        >Visible map area<span class="material-symbols-outlined" aria-hidden="true">close</span
+        ></button
       >{/if}
   </div>
-  {#if addressType !== 'all' || locationFilter !== 'all' || photoFilter !== 'all' || searchScope !== 'all' || searchMatch !== 'phrase' || selectedGroups.length || excludedGroups.length || ungrouped || favorites || withNotes || inView}
-    <div class="map-active-rules" aria-label="Active map filters">
-      {#if addressType !== 'all'}<button
-          onclick={() => (addressType = 'all')}
-          aria-label="Clear address type filter"
-          >{addressKindLabel(addressType)} addresses<span
-            class="material-symbols-outlined"
-            aria-hidden="true">close</span
-          ></button
-        >{/if}
-      {#if locationFilter !== 'all'}<button
-          onclick={() => (locationFilter = 'all')}
-          aria-label="Clear location status filter"
-          >{locationFilter === 'located' ? 'On the map' : 'Awaiting location'}<span
-            class="material-symbols-outlined"
-            aria-hidden="true">close</span
-          ></button
-        >{/if}
-      {#if photoFilter !== 'all'}<button
-          onclick={() => (photoFilter = 'all')}
-          aria-label="Clear photo filter"
-          >{photoFilter === 'with' ? 'With a photo' : 'Without a photo'}<span
-            class="material-symbols-outlined"
-            aria-hidden="true">close</span
-          ></button
-        >{/if}
-      {#if searchScope !== 'all'}<button
-          onclick={() => (searchScope = 'all')}
-          aria-label="Search all fields"
-          >Search: {searchScope}<span class="material-symbols-outlined" aria-hidden="true"
-            >close</span
-          ></button
-        >{/if}
-      {#if searchMatch !== 'phrase'}<button
-          onclick={() => (searchMatch = 'phrase')}
-          aria-label="Restore exact phrase matching"
-          >{searchMatch === 'all' ? 'All words' : 'Any word'}<span
-            class="material-symbols-outlined"
-            aria-hidden="true">close</span
-          ></button
-        >{/if}
-      {#each selectedGroups as id}<button
-          onclick={() => {
-            selectedGroups = selectedGroups.filter((value) => value !== id);
-          }}
-          ><span
-            class="map-colour-dot"
-            style={`--label-color:${colors[id] ?? autoColors[id] ?? labelColour(id)}`}
-          ></span>{groups.find((group) => group.resource_name === id)?.name ??
-            'Selected label'}<span class="material-symbols-outlined" aria-hidden="true">close</span
-          ></button
-        >{/each}
-      {#each excludedGroups as id}<button
-          onclick={() => {
-            excludedGroups = excludedGroups.filter((value) => value !== id);
-          }}
-          >Hidden: {groups.find((group) => group.resource_name === id)?.name ?? 'Label'}<span
-            class="material-symbols-outlined"
-            aria-hidden="true">close</span
-          ></button
-        >{/each}
-      {#if ungrouped}<button
-          onclick={() => {
-            ungrouped = false;
-          }}
-          >Without labels<span class="material-symbols-outlined" aria-hidden="true">close</span
-          ></button
-        >{/if}
-      {#if favorites}<button
-          onclick={() => {
-            favorites = false;
-          }}
-          >Favourites<span class="material-symbols-outlined" aria-hidden="true">close</span></button
-        >{/if}
-      {#if withNotes}<button
-          onclick={() => {
-            withNotes = false;
-          }}
-          >With notes<span class="material-symbols-outlined" aria-hidden="true">close</span></button
-        >{/if}
-      {#if inView}<button
-          onclick={() => {
-            inView = false;
-          }}
-          >Visible map area<span class="material-symbols-outlined" aria-hidden="true">close</span
-          ></button
-        >{/if}
-    </div>
-  {/if}
   {#if error}<div class="map-error" role="alert">
       {error}<button
         class="text-btn"
@@ -2370,6 +2514,7 @@
             <section class="map-person-panel" aria-label={`${active.display_name} address details`}>
               <button
                 class="map-back-button"
+                bind:this={contactBack}
                 aria-label="Close map contact"
                 onclick={() => {
                   selected = '';
@@ -2407,8 +2552,12 @@
               <div class="map-detail-tabs" role="group" aria-label="Contact map details">
                 {#each ['location', 'history', 'notes'] as tab}<button
                     aria-pressed={detailTab === tab}
-                    onclick={() => {
+                    onclick={(event) => {
                       detailTab = tab as typeof detailTab;
+                      const tabs = event.currentTarget.parentElement!;
+                      const content = tabs.nextElementSibling as HTMLElement;
+                      const panel = tabs.parentElement!;
+                      panel.scrollTop = Math.min(panel.scrollTop, content.offsetTop - tabs.offsetHeight);
                     }}>{addressKindLabel(tab)}</button
                   >{/each}
               </div>
@@ -2593,7 +2742,7 @@
         {:else}
           <div class="map-panel-heading">
             <div>
-              <h2 class:map-group-heading={!!clusterRows}>
+              <h2 class:map-group-heading={!!clusterRows} tabindex="-1" bind:this={groupHeading}>
                 {clusterRows
                   ? isSameAddressGroup(clusterRows)
                     ? 'Contacts at this address'
@@ -2611,12 +2760,15 @@
                   {listed.length === 1 ? 'address' : 'addresses'} · {listedLocated} on the map
                 {/if}
               </p>
-              {#if clusterRows && isSameAddressGroup(clusterRows)}<p class="map-group-address">{clusterRows[0]?.address}</p>{/if}
+              {#if clusterRows && isSameAddressGroup(clusterRows)}<p class="map-group-address">
+                  {clusterRows[0]?.address}
+                </p>{/if}
             </div>
             {#if clusterRows}<button
                 class="secondary-btn"
                 onclick={() => {
                   clusterRows = null;
+                  closeGroupPopup();
                 }}>Show all contacts</button
               >{/if}
           </div>
@@ -2704,7 +2856,8 @@
           rows={placing ? [] : located}
           {placing}
           previewPoint={draftPoint}
-          {movements}
+          movements={replay ? [] : movements}
+          {replay}
           {selected}
           {markerStyle}
           {groupStyle}
@@ -2712,17 +2865,18 @@
           {showNames}
           showTrails={showTrails || changesOnly || playing}
           showDirection={showDirection || changesOnly || playing}
-          movedResources={[...movedPeople]}
+          movedResources={showTrails || changesOnly || playing ? [...movedPeople] : []}
           {showScale}
           colour={color}
           colours={{ ...autoColors, ...colors }}
           {rowId}
           onchoose={choose}
-          ongroup={(items) => {
-            clusterRows = items;
-            selected = '';
-            sideTab = 'contacts';
-          }}
+          ongroup={showGroup}
+          onviewgroup={openPreviewGroup}
+          onclosegroup={closeGroupPopup}
+          groupPoint={groupPreview?.point ?? null}
+          {popupRows}
+          {highlightedGroup}
           onpoint={previewPoint}
           onready={(controller) => {
             googleController = controller;
@@ -2834,11 +2988,13 @@
     <div class="map-changes-heading">
       <button
         class="text-btn"
+        bind:this={changesToggle}
         aria-expanded={changesOpen}
+        aria-controls="map-changes-drawer"
         onclick={() => (changesOpen = !changesOpen)}
       >
         <span class="material-symbols-outlined" aria-hidden="true"
-          >{changesOpen ? 'expand_less' : 'expand_more'}</span
+          >{changesOpen ? 'expand_more' : 'expand_less'}</span
         >
         <strong>Location changes</strong>
       </button>
@@ -2857,48 +3013,49 @@
         }}>{changesOnly ? 'Browse all contacts' : 'Show only people who moved'}</button
       >
     </div>
-    {#if changesOpen}
-      <div class="map-changes-summary" role="status">
-        {#if loading}Loading changes…{:else if error}Changes unavailable. Choose another capture or
-          retry.
-        {:else if index <= 0}This is the starting capture. Step forward or play to see who changed
-          address.
-        {:else}<strong
-            >{movedPeople.size}
-            {movedPeople.size === 1 ? 'person' : 'people'} changed address</strong
-          >
-          <span
-            >Compared with the previous capture{filterCount ? ' · current filters applied' : ''}.
-            New and removed addresses are not counted as moves.</span
-          >{/if}
-      </div>
-      {#if stepChanges.length && !error}
-        <div class="map-changes-list">
-          {#each stepChanges as move (rowId(move.after))}
-            <button
-              class="map-change-row"
-              onclick={() => {
-                playing = false;
-                choose(move.after);
-              }}
+    <div id="map-changes-drawer" class="map-changes-drawer" hidden={!changesOpen}>
+      {#if changesOpen}
+        <div class="map-changes-summary" role="status">
+          {#if loading}Loading changes…{:else if error}Changes unavailable. Choose another capture or
+            retry.
+          {:else if index <= 0}This is the starting capture. Step forward or play to see who changed
+            address.
+          {:else}<strong
+              >{movedPeople.size}
+              {movedPeople.size === 1 ? 'person' : 'people'} changed address</strong
             >
-              <strong
-                >{move.after.display_name}<small>{addressKindLabel(move.after.address_type)}</small
-                ></strong
-              >
-              <span><small>From</small>{move.before.address}</span>
-              <span><small>To</small>{move.after.address}</span>
-              <span class="map-change-location"
-                >{movementPath(move) ? 'View on map' : 'Location needed'}</span
-              >
-            </button>
-          {/each}
+            <span
+              >Compared with the previous capture{filterCount ? ' · current filters applied' : ''}.
+              New and removed addresses are not counted as moves.</span
+            >{/if}
         </div>
-      {:else if !loading && !error && index > 0}<p class="map-changes-empty">
-          No address moves in this capture{filterCount ? ' match your filters' : ''}. Step forward
-          to continue.
-        </p>{/if}
-    {/if}
+        {#if stepChanges.length && !error}
+          <div class="map-changes-list">
+            {#each stepChanges as move (rowId(move.after))}
+              <button class="map-change-row" disabled={placing} onclick={() => replayMove(move)}>
+                <strong
+                  >{move.after.display_name}<small>{addressKindLabel(
+                    move.after.address_type,
+                  )}</small></strong
+                >
+                <span><small>From</small>{move.before.address}</span>
+                <span><small>To</small>{move.after.address}</span>
+                <span class="map-change-location"
+                  >{movementPath(move)
+                    ? 'Play move'
+                    : move.before.location && move.after.location
+                      ? 'Same map pin'
+                      : 'Location needed'}</span
+                >
+              </button>
+            {/each}
+          </div>
+        {:else if !loading && !error && index > 0}<p class="map-changes-empty">
+            No address moves in this capture{filterCount ? ' match your filters' : ''}. Step forward
+            to continue.
+          </p>{/if}
+      {/if}
+    </div>
   </section>
   <footer class="map-time-controls">
     <button
@@ -2918,7 +3075,6 @@
       disabled={snapshots.length < 2}
       onclick={() => {
         changesOnly = true;
-        changesOpen = true;
         selected = '';
         if (!playing && index === snapshots.length - 1) sequence = snapshots[0].sequence;
         playing = !playing;

@@ -106,6 +106,9 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     'Turning trails off left old layers on the map',
   );
   await tab('contacts');
+  const workspaceBounds = await evaluate(
+    `JSON.stringify(document.querySelector('.contact-map-stage').getBoundingClientRect())`,
+  );
   await click('.map-search-options-trigger');
   await chip('Search in', 'addresses');
   await setValue('[aria-label="Search map contacts"]', 'Ada', 'input');
@@ -117,6 +120,10 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   await waitFor(
     `document.querySelectorAll('.map-address-row').length===1`,
     'Name search did not find Ada',
+  );
+  assert(
+    (await evaluate(`JSON.stringify(document.querySelector('.contact-map-stage').getBoundingClientRect())`)) === workspaceBounds,
+    'Opening filters or adding a tag moved the map',
   );
   await chip('Search in', 'all');
   await chip('Match', 'all');
@@ -314,21 +321,35 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   assert(await evaluate(`getComputedStyle(document.querySelector('.contact-map-marker.names')).fontFamily.includes('Inter')`), 'Marker names must use the app font');
   await screenshot('map-name-markers');
   await setValue('[aria-label="Map markers"]', 'faces');
-  await evaluate(`window.__mapSharedAddress=true`);
+  await evaluate(`window.__mapSharedAddress=6`);
   await setValue('[aria-label="Map snapshot"]', '1');
   await clickText('.map-heading-actions button', 'Fit everyone');
   await waitFor(
-    `!![...document.querySelectorAll('.map-cluster-count:not(.map-group-preview *)')].find(node=>node.textContent==='2')`,
+    `!!document.querySelector('.contact-map-canvas .contact-map-cluster[aria-label^="6 contacts"]')`,
     'Shared addresses did not cluster',
   );
-  await evaluate(
-    `[...document.querySelectorAll('.map-cluster-count:not(.map-group-preview *)')].find(node=>node.textContent==='2').closest('.contact-map-cluster:not(.map-group-preview *)').click()`,
+  await click('.contact-map-canvas .contact-map-cluster[aria-label^="6 contacts"]');
+  await waitFor(
+    `document.querySelector('#map-tab-map').getAttribute('aria-selected')==='true' && !document.querySelector('.map-group-heading') && document.querySelectorAll('.map-group-popup li button').length===4 && document.querySelector('.map-group-popup-more')?.textContent==='+2' && !!document.querySelector('.contact-map-cluster.is-selected')`,
+    'The preview must show four portraits and the remaining count and highlight its marker without changing the sidebar',
   );
   await waitFor(
-    `!!document.querySelector('h2.map-group-heading')?.textContent.includes('Contacts at this address') && document.querySelectorAll('.map-address-row').length===2`,
-    'Cluster click did not show the group',
+    `[...document.querySelectorAll('.map-group-popup-avatar img')].filter(img => img.naturalWidth > 0 && img.clientWidth > 0 && getComputedStyle(img).visibility === 'visible').length === 4`,
+    'Popup portraits did not render',
   );
-  await screenshot('map-workspace-stacked-group');
+  await screenshot('map-workspace-group-preview');
+  await click('.map-group-popup li button');
+  await waitFor(
+    `!document.querySelector('.map-group-popup') && !!document.querySelector('[aria-label="Close map contact"]')`,
+    'Selecting a popup portrait did not open the contact',
+  );
+  await click('[aria-label="Close map contact"]');
+  await click('.contact-map-canvas .contact-map-cluster[aria-label^="6 contacts"]');
+  await clickText('.map-group-popup-view-all', 'View all 6 contacts');
+  await waitFor(
+    `!document.querySelector('.map-group-popup') && document.activeElement.matches('h2.map-group-heading') && document.querySelectorAll('.map-address-row').length===6 && !!document.querySelector('.contact-map-cluster.is-selected')`,
+    'View all did not open and focus the full group while keeping its pin highlighted',
+  );
   await clickText('.map-panel-heading button', 'Show all contacts');
   await tab('map');
   await clickText('.map-check', 'Group nearby contacts');
@@ -622,8 +643,20 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   await screenshot('map-google-shared-pin-max-zoom');
   await click('.google-contact-map .contact-map-cluster');
   await waitFor(
-    `!!document.querySelector('.map-group-heading') && document.querySelectorAll('.map-address-row').length===2`,
-    'Maximum-zoom shared pin did not open both contacts',
+    `!document.querySelector('.map-group-heading') && document.querySelectorAll('.map-group-popup-avatar').length===2 && !!document.querySelector('.google-contact-map .contact-map-cluster.is-selected')`,
+    'Maximum-zoom shared pin did not open its preview and highlight its marker',
+  );
+  await click('[aria-label="Close contacts popup"]');
+  await waitFor(
+    `!document.querySelector('.map-group-popup') && !document.querySelector('.contact-map-cluster.is-selected')`,
+    'Dismissing the preview left its marker highlighted',
+  );
+  await click('.google-contact-map .contact-map-cluster');
+  await clickText('.map-group-popup-view-all', 'View all 2 contacts');
+  await evaluate(`window.__googleMap.setZoom(18)`);
+  await waitFor(
+    `!document.querySelector('.map-group-popup') && !!document.querySelector('.map-group-heading') && document.querySelectorAll('.map-address-row').length===2 && !!document.querySelector('.google-contact-map .contact-map-cluster.is-selected')`,
+    'Google View all did not keep the group highlighted in the sidebar and on the map after zooming',
   );
   await clickText('.map-panel-heading button', 'Show all contacts');
   await tab('map');
