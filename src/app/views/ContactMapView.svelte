@@ -18,6 +18,7 @@
     mapInitials as initials,
     markerVisualMatches,
   } from '../../lib/map-marker-content';
+  import { cacheGooglePin, googlePinLifetime, loadGooglePins } from '../../lib/google-pin-cache';
   import { geocodeGoogleAddress, type GoogleMapController } from '../../lib/google-maps';
   import mapTilerLogoDark from '../../assets/maptiler-white.png';
   import mapTilerLogoLight from '../../assets/maptiler-dark.png';
@@ -485,7 +486,7 @@
       if (!googleActive) throw new Error('Enable the Google map to use Google address search.');
       results = await geocodeGoogleAddress(googleKey, address, country, fresh, account);
     } else results = await mapApi.lookup(account, address, lookupEndpoint, fresh);
-    return results.map((candidate) => ({
+    return results.filter((candidate) => !candidate.expires_at || candidate.expires_at > Date.now()).map((candidate) => ({
       ...candidate,
       query: address,
       country_filter: geocoder === 'photon' ? '' : country.toUpperCase(),
@@ -502,15 +503,25 @@
             ...location,
             source:
               location.source === 'manual'
-                ? 'Google Maps · manual correction (session)'
+                ? 'Google Maps · manual correction'
                 : location.source,
-            expires_at: Date.now() + 29 * 86400000,
+            expires_at:
+              location.expires_at ??
+              (location.source === 'manual' ? row.location?.expires_at : undefined) ??
+              Date.now() + googlePinLifetime,
           }
         : null;
-      googleLocations = { ...googleLocations, [row.address_key]: result };
+      if (result && result.expires_at <= Date.now()) {
+        throw new Error('This Google location expired. Search for the address again.');
+      }
+      cacheGooglePin(account, row.address_key, result);
+      if (app.selected?.id === account) {
+        googleLocations = { ...googleLocations, [row.address_key]: result };
+      }
       return;
     }
     await mapApi.save(account, row.address, location);
+    cacheGooglePin(account, row.address_key, null);
     if (app.selected?.id === account) {
       const next = { ...googleLocations };
       delete next[row.address_key];
@@ -656,6 +667,7 @@
       const expired = Object.entries(googleLocations)
         .filter(([, value]) => value && (value.expires_at ?? 0) <= now)
         .map(([key]) => key);
+      for (const key of expired) manualAddresses.delete(key);
       if (active && expired.includes(active.address_key)) {
         editingKey = '';
         candidates = [];
@@ -669,12 +681,9 @@
         ),
       );
       resolutions = Object.fromEntries(
-        Object.entries(resolutions).map(([key, values]) => [
-          key,
-          values.filter(
-            (value) => !value.source.startsWith('Google Maps') || (value.expires_at ?? 0) > now,
-          ),
-        ]),
+        Object.entries(resolutions).filter(([, values]) =>
+          values.every((value) => !value.source.startsWith('Google Maps') || (value.expires_at ?? 0) > now),
+        ),
       );
     }, 3600000);
     const themeObserver = new MutationObserver(() => {
@@ -810,7 +819,7 @@
       geocoder = 'maptiler';
       googleKey = '';
       googleMapId = '';
-      googleLocations = {};
+      googleLocations = loadGooglePins(account);
       savedLocations = {};
       showTrails = false;
       showDirection = false;
@@ -2307,8 +2316,8 @@
                   billing enabled. An empty map ID uses Google’s demo map for this trial.
                 </p>
                 <p class="map-help">
-                  Google-found locations and corrections are kept for this session only. Your saved
-                  archive locations remain available with other providers.
+                  Google pin coordinates are cached on this device for up to 29 days, including
+                  across app restarts. The cache is separate from your archive.
                 </p>
               {/if}
               {#if provider === 'custom'}<label
@@ -2430,11 +2439,15 @@
                 />
               </div>
               <MapToggle
-                label="Automatically locate archived addresses"
+                label="Automatically look up missing map pins"
                 bind:checked={automatic}
                 disabled={geocoder === 'photon'}
                 onchange={remember}
               />
+              <p class="map-help">
+                Looks up addresses without a saved or cached pin when you open the map or switch
+                snapshots. Turning this off still shows saved and cached pins and allows manual search.
+              </p>
               <p class="map-help">
                 Only postal addresses are sent to the search provider. Names, notes and photos stay
                 on this device. First results can be approximate; you can correct them in a
@@ -2565,8 +2578,7 @@
                 {#if detailTab === 'location'}
                   <div class="map-pin-editor">
                     {#if provider === 'google'}<p class="map-help">
-                        Google locations and corrections are temporary for this session. They are
-                        not copied into your archive.
+                        Google pin coordinates are cached locally for up to 29 days.
                       </p>{/if}
                     {#if active.location}<div class="map-saved-location">
                         <span class="material-symbols-outlined" aria-hidden="true">location_on</span
@@ -2586,7 +2598,7 @@
                     <label class="map-address-query"
                       >Search for this address<textarea
                         aria-label="Address to locate"
-                        rows="3"
+                        rows="5"
                         bind:value={lookupText}></textarea></label
                     >
                     <button
@@ -2683,7 +2695,7 @@
                       {placing ? 'Placing pin…' : 'Place pin on map'}</button
                     >
                     {#if placing}<p class="map-help">Choose a point on the map, then confirm it in the map panel. Your saved location stays unchanged until you confirm.</p>{/if}
-                    {#if placementSaved}<p class="map-placement-saved" role="status"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>{provider === 'google' ? 'Location set for this session.' : 'Location saved.'}</p>{/if}
+                    {#if placementSaved}<p class="map-placement-saved" role="status"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>{provider === 'google' ? 'Location cached.' : 'Location saved.'}</p>{/if}
                     <div class="map-person-actions">
                       <button
                         class="secondary-btn map-save-location"
@@ -2973,7 +2985,7 @@
               <p>Click the map to mark the location. Drag to pan and zoom in for precision.</p>
             {/if}
           </div>
-          {#if provider === 'google'}<p class="map-help">Saved for this session only.</p>{/if}
+          {#if provider === 'google'}<p class="map-help">Cached locally for up to 29 days.</p>{/if}
           {#if locationError}<p class="map-error" role="alert">{locationError}</p>{/if}
           <div class="map-placement-actions">
             <button class="secondary-btn" disabled={locating} onclick={cancelPlacement}>Cancel</button>

@@ -890,8 +890,10 @@
 }
 .map-address-query textarea {
   resize: vertical;
-  min-height: 65px;
   line-height: 1.5;
+  field-sizing: content;
+  min-block-size: calc(5lh + 18px);
+  max-block-size: calc(9lh + 18px);
 }
 .map-candidate {
   padding: 10px 11px;

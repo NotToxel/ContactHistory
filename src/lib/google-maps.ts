@@ -1,5 +1,6 @@
 import type { MapAddress, MapCandidate } from './contact-map';
 import { createLookupCache } from './lookup-cache';
+import { googlePinLifetime } from './google-pin-cache';
 
 export const GOOGLE_MAP_MAX_ZOOM = 19;
 
@@ -13,7 +14,7 @@ let sdkPromise: Promise<typeof google.maps> | undefined;
 let sdkKey = '';
 let attempt = 0;
 let lastLookup = 0;
-const cachedLookup = createLookupCache<MapCandidate[]>(29 * 86400000);
+const cachedLookup = createLookupCache<MapCandidate[]>(googlePinLifetime);
 let lookupQueue: Promise<unknown> = Promise.resolve();
 
 export class GoogleMapsReloadRequiredError extends Error {
@@ -101,10 +102,10 @@ export function googleCandidates(
         latitude,
         longitude,
         label: result.formatted_address,
-        source: 'Google Maps · session only',
+        source: 'Google Maps',
         result_type: result.geometry.location_type.toLowerCase(),
         match_type: result.partial_match ? 'partial_match' : 'full_match',
-        expires_at: now + 29 * 86400000,
+        expires_at: now + googlePinLifetime,
         automatic:
           index === 0 &&
           !result.partial_match &&
@@ -126,7 +127,7 @@ export async function geocodeGoogleAddress(
     throw new Error('Enter an address of up to 4096 characters.');
   if (country && !/^[a-z]{2}$/i.test(country))
     throw new Error('Use a two-letter country code, such as GB or US.');
-  // Address identity is independent of snapshot/contact. Keep Google results
+  // Address identity is independent of snapshot/contact. Keep full Google results
   // in memory only and isolate account, key and country changes.
   const cacheKey = JSON.stringify([
     account,

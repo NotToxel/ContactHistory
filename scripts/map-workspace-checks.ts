@@ -429,14 +429,14 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     `window.__historyCalls.some(c=>c.cmd==='map_save_location'&&c.args.location?.source==='MapTiler')`,
     'First-result mode did not place the candidate',
   );
-  await clickText('.map-geocoding-settings .map-check', 'Automatically locate archived addresses');
+  await clickText('.map-geocoding-settings .map-check', 'Automatically look up missing map pins');
   await tab('contacts');
   await clickText('.map-pin-editor button', 'Remove location');
   await waitFor(`!document.querySelector('.map-saved-location')`, 'Removing a location failed');
   await tab('map');
   await setValue('[aria-label="Address search provider"]', 'geoapify');
   await setValue('[aria-label="Geoapify API key"]', 'synthetic-geocoder-key');
-  await clickText('.map-geocoding-settings .map-check', 'Automatically locate archived addresses');
+  await clickText('.map-geocoding-settings .map-check', 'Automatically look up missing map pins');
   await waitFor(
     `window.__historyCalls.some(c=>c.cmd==='map_save_location'&&c.args.location?.source==='Geoapify')`,
     'Geoapify automatic lookup did not save',
@@ -466,7 +466,7 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   );
   await screenshot('map-workspace-geoapify-editor');
   await tab('map');
-  await clickText('.map-geocoding-settings .map-check', 'Automatically locate archived addresses');
+  await clickText('.map-geocoding-settings .map-check', 'Automatically look up missing map pins');
   const beforeRegeneration = await count();
   await clickText('.map-regeneration > button', 'Regenerate locations');
   await waitFor(

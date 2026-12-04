@@ -218,7 +218,7 @@ pub fn save_location(
     let key = address_key(address);
     if let Some(location) = location {
         if location.source.starts_with("Google Maps") {
-            bail!("Google Maps results are session-only and cannot be saved in the permanent archive");
+            bail!("Google Maps results cannot be saved in the permanent archive");
         }
         if !valid_location(&location) {
             bail!("Enter valid latitude and longitude");

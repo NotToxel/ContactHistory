@@ -58,9 +58,9 @@ search automatically selects the Google map. The map supports the app's face
 markers, group previews, filters, zoom/fit controls, theme, scale and address trails.
 Google attribution is supplied by its SDK, and attribution links open externally.
 
-Google-found coordinates and Google-map corrections stay in memory for this map
-session, with a maximum lifetime below 30 days; they are never saved to SQLite,
-preferences, or archive backups. The native save command rejects Google-source
+Google-found pin coordinates and Google-map corrections use a separate local cache
+for up to 29 days, including across restarts. Expired coordinates are discarded.
+Google pins stay out of SQLite, map preferences, and archive backups. The native save command rejects Google-source
 locations as an additional guard. Switching back to another map restores the
 permanent archive annotations and clears Google values from the editor. A Google
 key change requires restarting the app after the SDK has been loaded. MapTiler
@@ -86,7 +86,7 @@ results onto the MapTiler map. Captured addresses are never edited by these acti
 
 **Place pin on map** adds a crosshair and blue frame with a compact bottom-left
 panel; click to preview a draft pin and click again to reposition it.
-**Use this location** confirms the pin (Google corrections remain session-only),
+**Use this location** confirms the pin (Google coordinates are cached locally for up to 29 days),
 while **Cancel** or Escape discards the draft and retains the saved coordinates.
 If saving fails, the draft stays available for retry.
 

@@ -4,9 +4,12 @@ import { readLayout } from './layout';
 import type { NavigationEntry } from './types';
 import type { AppModel } from './model.svelte';
 import { observeWindowState } from './window-state';
+import { pruneGooglePins } from '../lib/google-pin-cache';
 export function registerLifecycle(this: AppModel): void {
   onMount(() => {
     let disposed = false;
+    pruneGooglePins();
+    const googlePinExpiryTimer = window.setInterval(pruneGooglePins, 3600000);
     const events = new AbortController();
     const options = { signal: events.signal };
     window.addEventListener('keydown', this.handleGlobalKeyDown, options);
@@ -51,6 +54,7 @@ export function registerLifecycle(this: AppModel): void {
     return () => {
       disposed = true;
       events.abort();
+      window.clearInterval(googlePinExpiryTimer);
       this.archiveSearch.cancel();
       stopObservingWindow();
       this.unlistenProgress?.();
