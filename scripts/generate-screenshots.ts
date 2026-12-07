@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findBrowserExecutable } from './browser-executable';
 import { cleanBrowserProfile, guardBrowserTest } from './browser-test-lifecycle.mjs';
+import type { MapAddress } from '../src/lib/contact-map';
 
 const screenshotsDir = process.env.SCREENSHOTS_DIR || join(import.meta.dir, '../docs/screenshots');
 const browserPath = findBrowserExecutable();
@@ -614,6 +615,34 @@ const mockContactHistory = [
   },
 ];
 
+const mapLocations: Record<string, [number, number]> = {
+  'people/margaret': [42.359, -71.093],
+  'people/alan': [51.998, -0.743],
+  'people/katherine': [37.099, -76.383],
+  'people/john': [40.336, -74.651],
+};
+const mapAddresses: MapAddress[] = mockContacts.flatMap((contact) => {
+  const coordinates = mapLocations[contact.resource_name];
+  const address = contact.payload.addresses?.[0];
+  if (!coordinates || !address?.formattedValue) return [];
+  const [latitude, longitude] = coordinates;
+  return [
+    {
+      resource_name: contact.resource_name,
+      display_name: contact.display_name,
+      address: address.formattedValue,
+      address_key: contact.resource_name,
+      address_type: address.type ?? '',
+      groups: contact.payload.memberships?.map(
+        (entry) => entry.contactGroupMembership.contactGroupResourceName,
+      ) ?? [],
+      notes: '',
+      avatar: (mockAvatars as Record<string, string>)[contact.resource_name] ?? null,
+      location: { latitude, longitude, label: address.formattedValue, source: 'manual' },
+    },
+  ];
+});
+
 const mockScriptData = JSON.stringify({
   accounts: [{ id: 'acc-demo', subject: '10982347109238', email: 'alex.morgan@workspace.team' }],
   profile: {
@@ -628,6 +657,7 @@ const mockScriptData = JSON.stringify({
   changes: mockChanges,
   allChanges: mockAllChanges,
   contactHistory: mockContactHistory,
+  mapAddresses,
 });
 
 const injectionScript = (profile: string) => `
@@ -645,6 +675,8 @@ window.__TAURI_INTERNALS__ = {
       case 'list_accounts': return window.__MOCK_DATA__.accounts;
       case 'account_profile': return window.__MOCK_DATA__.profile;
       case 'list_captures': return window.__MOCK_DATA__.captures;
+      case 'map_snapshots': return window.__MOCK_DATA__.captures;
+      case 'map_snapshot': return window.__MOCK_DATA__.mapAddresses;
       case 'list_contacts': {
         const search = (args.search || '').toLowerCase();
         let list = window.__MOCK_DATA__.contacts;
@@ -760,6 +792,8 @@ async function run() {
     await cdp.call('Page.enable');
     await cdp.call('Runtime.enable');
     await cdp.call('DOM.enable');
+    await cdp.call('Network.enable');
+    await cdp.call('Network.setBlockedURLs', { urls: ['https://*'] });
 
     // Add script on new document
     await cdp.call('Page.addScriptToEvaluateOnNewDocument', {
@@ -768,7 +802,14 @@ async function run() {
 
     console.log('Browser ready. Capturing screenshots...');
 
-    async function capture(fileName: string) {
+    async function capture(fileName: string, ready: string) {
+      let visible = false;
+      for (let attempt = 0; attempt < 50; attempt++) {
+        visible = Boolean(await cdp.eval(ready));
+        if (visible) break;
+        await Bun.sleep(100);
+      }
+      if (!visible) throw new Error(`Expected content did not appear for ${fileName}`);
       await Bun.sleep(600);
       const res = await cdp.call('Page.captureScreenshot', { format: 'png' });
       const buffer = Buffer.from(res.data, 'base64');
@@ -784,7 +825,7 @@ async function run() {
       localStorage.setItem('contact-history-preferences', JSON.stringify({ theme: 'light', density: 'comfortable' }));
       document.documentElement.dataset.theme = 'light';
     `);
-    await capture('01-contacts-table.png');
+    await capture('01-contacts-table.png', "document.querySelectorAll('.contact-row').length > 0");
 
     // 2. Contact Detail View (Margaret Hamilton)
     await cdp.eval(`
@@ -792,7 +833,7 @@ async function run() {
       if (row) row.click();
     `);
     await Bun.sleep(800);
-    await capture('02-contact-detail.png');
+    await capture('02-contact-detail.png', "document.querySelector('.detail-container')?.textContent.includes('Margaret Hamilton')");
 
     // Close detail view
     await cdp.eval(`
@@ -803,7 +844,7 @@ async function run() {
 
     // 3. Changes / Snapshot Diff View
     await cdp.eval(`
-      const changesLink = Array.from(document.querySelectorAll('.sidebar-nav-item, button')).find(el => el.textContent.includes('Changes') || el.textContent.includes('Capture History'));
+      const changesLink = Array.from(document.querySelectorAll('.nav-item')).find(el => el.querySelector('.nav-label')?.textContent.trim() === 'Changes');
       if (changesLink) changesLink.click();
     `);
     await Bun.sleep(800);
@@ -816,7 +857,7 @@ async function run() {
       }
     `);
     await Bun.sleep(600);
-    await capture('03-changes-diff.png');
+    await capture('03-changes-diff.png', "!!document.querySelector('.contact-change-card')");
 
     // Return to Contacts View
     await cdp.eval(`
@@ -833,7 +874,7 @@ async function run() {
       if (settingsBtn) settingsBtn.click();
     `);
     await Bun.sleep(800);
-    await capture('04-settings-dialog.png');
+    await capture('04-settings-dialog.png', "!!document.querySelector('.settings-dialog')");
 
     // Close Settings
     await cdp.eval(`
@@ -849,7 +890,7 @@ async function run() {
       if (colBtn) colBtn.click();
     `);
     await Bun.sleep(800);
-    await capture('05-column-customizer.png');
+    await capture('05-column-customizer.png', "!!document.querySelector('.col-order-dialog')");
 
     // Close column dialog
     await cdp.eval(`
@@ -865,7 +906,16 @@ async function run() {
       document.documentElement.dataset.theme = 'dark';
     `);
     await Bun.sleep(800);
-    await capture('06-contacts-table-dark.png');
+    await capture('06-contacts-table-dark.png', "document.documentElement.dataset.theme === 'dark' && !document.querySelector('[role=dialog]') && !!document.querySelector('.contact-row')");
+
+    await cdp.eval(`
+      document.documentElement.dataset.theme = 'light';
+      const link = Array.from(document.querySelectorAll('.nav-item')).find(
+        el => el.querySelector('.nav-label')?.textContent.trim() === 'Contacts on a map'
+      );
+      link?.click();
+    `);
+    await capture('07-contacts-map.png', "document.querySelectorAll('.contact-map-icon, .contact-map-cluster-icon').length > 1");
 
     cdp.close();
     console.log(`\nScreenshots saved to ${screenshotsDir}`);
