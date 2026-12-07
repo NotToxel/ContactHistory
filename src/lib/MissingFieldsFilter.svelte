@@ -10,11 +10,39 @@
     onchange: (fields: MissingField[], mode: 'any' | 'all') => void;
   } = $props();
   let expanded = $state(false);
+  let trigger: HTMLButtonElement;
+  let panel: HTMLDivElement;
   const panelId = $props.id();
   const sections = [
     { label: 'Common fields', options: missingFieldOptions.slice(0, 5) },
     { label: 'More details', options: missingFieldOptions.slice(5) },
   ];
+
+  function positionPanel() {
+    const rect = trigger.getBoundingClientRect();
+    const edge = 8;
+    const gap = 6;
+    const below = window.innerHeight - rect.bottom - gap - edge;
+    const above = rect.top - gap - edge;
+    const width = Math.min(Math.max(rect.width, 240), window.innerWidth - edge * 2);
+    const opensBelow = below >= Math.min(420, above);
+
+    panel.style.width = `${width}px`;
+    panel.style.left = `${Math.max(edge, Math.min(rect.left, window.innerWidth - width - edge))}px`;
+    panel.style.top = opensBelow ? `${rect.bottom + gap}px` : 'auto';
+    panel.style.bottom = opensBelow ? 'auto' : `${window.innerHeight - rect.top + gap}px`;
+    panel.style.maxHeight = `${Math.max(0, opensBelow ? below : above)}px`;
+  }
+
+  $effect(() => {
+    if (!expanded) return;
+    window.addEventListener('resize', positionPanel);
+    window.addEventListener('scroll', positionPanel, true);
+    return () => {
+      window.removeEventListener('resize', positionPanel);
+      window.removeEventListener('scroll', positionPanel, true);
+    };
+  });
 </script>
 
 <div class="missing-fields">
@@ -22,9 +50,8 @@
     type="button"
     class="filter-trigger"
     class:active={fields.length > 0}
-    aria-expanded={expanded}
-    aria-controls={panelId}
-    onclick={() => (expanded = !expanded)}
+    bind:this={trigger}
+    popovertarget={panelId}
   >
     <span class="material-symbols-outlined" aria-hidden="true">filter_alt</span>
     <span class="trigger-label">Missing fields</span>
@@ -33,7 +60,16 @@
       >expand_more</span
     >
   </button>
-  <div id={panelId} hidden={!expanded} class="filter-panel">
+  <div
+    id={panelId}
+    bind:this={panel}
+    popover="auto"
+    class="filter-panel"
+    onbeforetoggle={(event) => {
+      if (event.newState === 'open') positionPanel();
+    }}
+    ontoggle={(event) => (expanded = event.newState === 'open')}
+  >
     <p>Show contacts missing:</p>
     <div class="match-mode" role="group" aria-label="Missing field match mode">
       <button
@@ -141,11 +177,16 @@
     transform: rotate(180deg);
   }
   .filter-panel {
-    margin-top: 6px;
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    overflow: auto;
     padding: 12px;
     border: 1px solid var(--google-border);
-    border-radius: 12px;
+    border-radius: var(--menu-radius);
     background: var(--surface-base);
+    color: inherit;
+    box-shadow: var(--menu-shadow);
   }
   p {
     margin: 0 0 10px;

@@ -112,7 +112,12 @@ export function handleWindowClick(
   const target = e.target as HTMLElement | null;
   if (!target) return;
   if (!target.closest('.snapshot-dropdown-container')) this.showSnapshotDropdown = false;
-  if (!target.closest('.topbar-search-container')) {
+  const insideSearch = e.composedPath().some(
+    (node) =>
+      node instanceof Element &&
+      node.matches('.topbar-search-container, .custom-select-menu'),
+  );
+  if (!insideSearch) {
     this.showSearchFilters = false;
     this.searchDropdownOpen = false;
   }

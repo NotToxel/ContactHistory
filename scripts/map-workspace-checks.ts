@@ -49,6 +49,14 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     'The map workspace must not use collapsing sections',
   );
   assert((await count()) === 0, 'Address lookup ran before setup');
+  await click('[title="Show all addresses awaiting location in this snapshot"]');
+  await waitFor(
+    `document.querySelector('.map-side-content')?.textContent.includes('Online lookup is off') &&
+      document.querySelectorAll('.map-address-row').length > 0 &&
+      [...document.querySelectorAll('.map-address-row .map-location-status')].every(status => status.textContent.includes('Awaiting lookup'))`,
+    'Awaiting location did not show only unlocated addresses and the reason lookup was idle',
+  );
+  await click('.map-clear-filters');
   await tab('map');
   assert(
     await evaluate(`!document.querySelector('[aria-label="Map theme"]') && document.querySelectorAll('.map-group-option').length===4 && document.querySelectorAll('.map-group-option[aria-pressed="true"]').length===1`),
@@ -56,54 +64,71 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   );
   await screenshot('map-appearance-dark');
   assert(
-    await evaluate(
-      `document.querySelector('[aria-label="Show address-change trails"]').getAttribute('aria-checked')==='false' && document.querySelector('[aria-label="Show movement direction"]').getAttribute('aria-checked')==='false' && document.querySelector('[aria-label="Show movement direction"]').disabled`,
-    ),
-    'Movement overlays must start off',
-  );
-  await click('[aria-label="Show address-change trails"]');
-  await waitFor(
-    `document.querySelectorAll('.map-movement-line').length===1`,
-    'Snapshot movement trail did not render',
-  );
-  assert(
-    await evaluate(`document.querySelectorAll('.map-movement-icon').length===0`),
-    'Direction arrows appeared before enabling them',
-  );
-  await click('[aria-label="Show movement direction"]');
-  await waitFor(
-    `document.querySelectorAll('.map-movement-icon').length===1`,
-    'Direction arrow did not render',
+    await evaluate(`!!document.querySelector('[aria-label="Map snapshot"]') && !document.querySelector('[aria-label="Play snapshot history"], .map-changes')`),
+    'The map must provide a snapshot picker without the old timeline controls',
   );
   await pickPerson('Ada Example');
+  for (const theme of ['dark', 'light']) {
+    await evaluate(`document.documentElement.dataset.theme='${theme}'`);
+    await waitFor(
+      `(() => {
+        const panel = document.querySelector('.map-person-panel');
+        if (!panel) return false;
+        const address = panel.querySelector('.map-selected-address');
+        const editor = panel.querySelector('textarea');
+        const tab = panel.querySelector('.map-detail-tabs button[aria-pressed="true"]');
+        const root = getComputedStyle(document.documentElement);
+        const asColor = (value) => {
+          const probe = document.createElement('span');
+          probe.style.color = value;
+          panel.append(probe);
+          const color = getComputedStyle(probe).color;
+          probe.remove();
+          return color;
+        };
+        return [address, editor, tab].every(element =>
+          getComputedStyle(element).fontFamily === getComputedStyle(document.body).fontFamily
+        ) && [address, editor].every(element => parseFloat(getComputedStyle(element).fontSize) >= 14)
+          && getComputedStyle(address).color === asColor(root.getPropertyValue('--google-text'))
+          && panel.scrollWidth <= panel.clientWidth + 1;
+      })()`,
+      `Contact map typography or text color drifted in the ${theme} theme`,
+    );
+    await screenshot(`map-contact-location-${theme}`);
+  }
+  await evaluate(`document.documentElement.dataset.theme='dark'`);
+  await clickText('.map-detail-tabs button', 'History');
   await waitFor(
-    `document.querySelectorAll('.map-movement-line').length===2 && document.querySelectorAll('.map-movement-icon').length===2`,
-    'Selected history did not use its own observations',
+    `document.querySelector('.map-history-heading h3')?.textContent==='Home address changes' && document.querySelectorAll('.map-history-move').length===2 && !document.querySelector('.map-history-replay') && document.querySelectorAll('.map-movement-line').length===2 && document.querySelectorAll('.map-movement-icon').length===2`,
+    'The contact History tab must show its recorded changes and trace them in order',
   );
-  await screenshot('map-movement-direction');
+  await screenshot('map-contact-moves');
   const oldPaths = await evaluate(`Array.from(document.querySelectorAll('.map-movement-line'),line=>line.getAttribute('d')).join('|')`);
+  await clickText('.map-detail-tabs button', 'Location');
   await setValue('[aria-label="Pin latitude"]', '54', 'input');
   await clickText('.map-pin-editor button', 'Save location');
-  await waitFor(`Array.from(document.querySelectorAll('.map-movement-line'),line=>line.getAttribute('d')).join('|')!==${JSON.stringify(oldPaths)}`, 'Correcting a pin left the trail at its cached position');
+  await waitFor(`document.querySelector('[aria-label="Pin latitude"]')?.value==='54' && !document.querySelector('.map-save-location').disabled`, 'Location correction did not finish');
+  await clickText('.map-detail-tabs button', 'History');
+  await waitFor(`document.querySelectorAll('.map-movement-line').length===2 && Array.from(document.querySelectorAll('.map-movement-line'),line=>line.getAttribute('d')).join('|')!==${JSON.stringify(oldPaths)}`, 'Correcting a pin left the trail at its cached position');
+  await clickText('.map-detail-tabs button', 'Location');
   await setValue('[aria-label="Pin latitude"]', '55.9533', 'input');
   await clickText('.map-pin-editor button', 'Save location');
   await setValue('[aria-label="Map snapshot"]', '1');
   await waitFor(
-    `!document.querySelector('.map-loading-chip') && document.querySelectorAll('.map-movement-line').length===0 && document.querySelectorAll('.map-movement-icon').length===0`,
+    `!document.querySelector('.map-loading-chip') && document.querySelectorAll('.map-movement-line').length===0`,
     'Old movement overlays survived a capture change',
   );
   await setValue('[aria-label="Map snapshot"]', '3');
+  await waitFor(`!document.querySelector('.map-loading-chip') && !!document.querySelector('.map-detail-tabs')`, 'Returning to the latest capture did not restore the contact');
+  await clickText('.map-detail-tabs button', 'History');
   await waitFor(
-    `!document.querySelector('.map-loading-chip') && document.querySelectorAll('.map-movement-line').length===2`,
-    'Movement history did not return after moving forward',
+    `document.querySelectorAll('.map-movement-line').length===2`,
+    'Movement history did not return in the latest capture',
   );
   await click('[aria-label="Close map contact"]');
-  await tab('map');
-  await click('[aria-label="Show movement direction"]');
-  await click('[aria-label="Show address-change trails"]');
   await waitFor(
-    `document.querySelectorAll('.map-movement-line').length===0 && document.querySelectorAll('.map-movement-icon').length===0`,
-    'Turning trails off left old layers on the map',
+    `!document.querySelector('.map-movement-line, .map-movement-icon')`,
+    'Closing the contact left old location trails on the map',
   );
   await tab('contacts');
   const workspaceBounds = await evaluate(
@@ -321,20 +346,20 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   assert(await evaluate(`getComputedStyle(document.querySelector('.contact-map-marker.names')).fontFamily.includes('Inter')`), 'Marker names must use the app font');
   await screenshot('map-name-markers');
   await setValue('[aria-label="Map markers"]', 'faces');
-  await evaluate(`window.__mapSharedAddress=6`);
+  await evaluate(`window.__mapSharedAddress=8`);
   await setValue('[aria-label="Map snapshot"]', '1');
   await clickText('.map-heading-actions button', 'Fit everyone');
   await waitFor(
-    `!!document.querySelector('.contact-map-canvas .contact-map-cluster[aria-label^="6 contacts"]')`,
+    `!!document.querySelector('.contact-map-canvas .contact-map-cluster[aria-label^="8 contacts"]')`,
     'Shared addresses did not cluster',
   );
-  await click('.contact-map-canvas .contact-map-cluster[aria-label^="6 contacts"]');
+  await click('.contact-map-canvas .contact-map-cluster[aria-label^="8 contacts"]');
   await waitFor(
-    `document.querySelector('#map-tab-map').getAttribute('aria-selected')==='true' && !document.querySelector('.map-group-heading') && document.querySelectorAll('.map-group-popup li button').length===4 && document.querySelector('.map-group-popup-more')?.textContent==='+2' && !!document.querySelector('.contact-map-cluster.is-selected')`,
-    'The preview must show four portraits and the remaining count and highlight its marker without changing the sidebar',
+    `document.querySelector('#map-tab-map').getAttribute('aria-selected')==='true' && !document.querySelector('.map-group-heading') && document.querySelectorAll('.map-group-popup-name').length===6 && document.querySelector('.map-group-popup-more')?.textContent==='+2 more' && !!document.querySelector('.contact-map-cluster.is-selected')`,
+    'The preview must show six named portraits and the remaining count and highlight its marker without changing the sidebar',
   );
   await waitFor(
-    `[...document.querySelectorAll('.map-group-popup-avatar img')].filter(img => img.naturalWidth > 0 && img.clientWidth > 0 && getComputedStyle(img).visibility === 'visible').length === 4`,
+    `[...document.querySelectorAll('.map-group-popup-avatar img')].filter(img => img.naturalWidth > 0 && img.clientWidth >= 40 && getComputedStyle(img).visibility === 'visible').length === 6`,
     'Popup portraits did not render',
   );
   await screenshot('map-workspace-group-preview');
@@ -344,13 +369,33 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
     'Selecting a popup portrait did not open the contact',
   );
   await click('[aria-label="Close map contact"]');
-  await click('.contact-map-canvas .contact-map-cluster[aria-label^="6 contacts"]');
-  await clickText('.map-group-popup-view-all', 'View all 6 contacts');
+  await click('.contact-map-canvas .contact-map-cluster[aria-label^="8 contacts"]');
+  await clickText('.map-group-popup-view-all', 'View all 8 contacts');
   await waitFor(
-    `!document.querySelector('.map-group-popup') && document.activeElement.matches('h2.map-group-heading') && document.querySelectorAll('.map-address-row').length===6 && !!document.querySelector('.contact-map-cluster.is-selected')`,
+    `!document.querySelector('.map-group-popup') && document.activeElement.matches('h2.map-group-heading') && document.querySelectorAll('.map-address-row').length===8 && !!document.querySelector('.contact-map-cluster.is-selected')`,
     'View all did not open and focus the full group while keeping its pin highlighted',
   );
   await clickText('.map-panel-heading button', 'Show all contacts');
+  await evaluate(`window.__mapSharedAddress=false; window.__mapSamePerson=true`);
+  await setValue('[aria-label="Map snapshot"]', '3');
+  await waitFor(
+    `!document.querySelector('.map-loading-chip') && [...document.querySelectorAll('.map-address-row strong')].filter(name=>name.textContent==='Ada Example').length===2`,
+    'The single-person fixture did not load',
+  );
+  await clickText('.map-heading-actions button', 'Fit everyone');
+  await waitFor(
+    `!!document.querySelector('.contact-map-single-person .contact-map-marker.faces') && !document.querySelector('.contact-map-single-person .map-cluster-count')`,
+    'Two pins for the same person must render a single marker without a badge',
+  );
+  await click('.contact-map-single-person');
+  await waitFor(
+    `!!document.querySelector('[aria-label="Close map contact"]') && !document.querySelector('.map-group-popup')`,
+    'A single-person marker must open the contact directly',
+  );
+  await click('[aria-label="Close map contact"]');
+  await evaluate(`window.__mapSamePerson=false`);
+  await setValue('[aria-label="Map snapshot"]', '1');
+  await waitFor(`!document.querySelector('.map-loading-chip') && !document.querySelector('.contact-map-single-person')`, 'Regular fixture did not return');
   await tab('map');
   await clickText('.map-check', 'Group nearby contacts');
   await evaluate(`window.__mapSharedAddress=false`);
@@ -601,29 +646,15 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   await setValue('[aria-label="Pin longitude"]', '-3.1883', 'input');
   await clickText('.map-pin-editor button', 'Save location');
   await tab('contacts');
-  if (await evaluate(`!!document.querySelector('[aria-label="Close map contact"]')`))
-    await click('[aria-label="Close map contact"]');
-  await tab('map');
-  await click('[aria-label="Show address-change trails"]');
+  await clickText('.map-detail-tabs button', 'History');
   await waitFor(
-    `window.__googleLines?.filter(line=>line.options.map).length===1`,
-    'Google movement trail did not render',
+    `window.__googleLines?.filter(line=>line.options.map&&line.options.icons?.length===1).length===1`,
+    'The contact history did not draw its trail on Google Maps',
   );
-  await click('[aria-label="Show movement direction"]');
-  await waitFor(
-    `window.__googleLines.filter(line=>line.options.map&&line.options.icons.length===1).length===1`,
-    'Google movement direction did not render',
-  );
-  await pickPerson('Ada Example');
-  await waitFor(
-    `window.__googleLines.filter(line=>line.options.map).length===1`,
-    'Google selected history did not match the offline map',
-  );
-  await tab('map');
-  await click('[aria-label="Show address-change trails"]');
+  await clickText('.map-detail-tabs button', 'Location');
   await waitFor(
     `window.__googleLines.every(line=>!line.options.map) && !document.querySelector('.map-movement-origin')`,
-    'Google trails remained after switching off',
+    'Google trails remained after leaving the contact History tab',
   );
   await pickPerson('Cleo Example');
   await tab('map');
@@ -704,7 +735,30 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   assert(
     (await evaluate(`window.__historyCalls.filter(c=>c.cmd==='map_save_location').length`)) ===
       archiveSavesBeforeGoogle,
-    'Google coordinate correction was persisted',
+    'Google coordinate correction was written to the permanent archive',
+  );
+  const googleLookupsBeforeReopening = await evaluate('window.__googleGeocodes.length');
+  await clickText('.nav-item', 'Contacts');
+  await waitFor('!document.querySelector(".contact-map-page")', 'Map did not close');
+  await clickText('.nav-item', 'Contacts on a map');
+  await waitFor(
+    '!!document.querySelector(".map-address-row") && !document.querySelector(".map-loading-chip")',
+    'Google map did not reopen',
+  );
+  await setValue('[aria-label="Map snapshot"]', '3');
+  await waitFor(
+    'document.querySelector(\'[aria-label="Map snapshot"]\').textContent.includes("#3") && !document.querySelector(".map-loading-chip")',
+    'Latest map snapshot did not load after reopening',
+  );
+  await tab('contacts');
+  await pickPerson('Cleo Example');
+  await waitFor(
+    'document.querySelector(\'[aria-label="Pin latitude"]\')?.value==="53.111"',
+    'The Google correction was not restored from the local cache',
+  );
+  assert(
+    (await evaluate('window.__googleGeocodes.length')) === googleLookupsBeforeReopening,
+    'Reopening the map re-geocoded cached Google pins',
   );
   await tab('map');
   await setValue('[aria-label="Map provider"]', 'maptiler');
@@ -722,7 +776,8 @@ export async function runMapChecks(io: Record<string, (...args: any[]) => Promis
   );
   await clickText('.map-check', 'Show MapTiler logo');
   await clickText('.map-heading-actions button', 'Street map on');
-  await clickText('.map-check', 'Group nearby contacts');
+  if (await evaluate(`document.querySelector('[aria-label="Group nearby contacts"]').getAttribute('aria-checked')==='false'`))
+    await clickText('.map-check', 'Group nearby contacts');
   await evaluate(`window.__mapDense=true`);
   await setValue('[aria-label="Map snapshot"]', '1');
   await waitFor(

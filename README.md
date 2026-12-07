@@ -65,7 +65,7 @@ Google Contacts offers per-contact history and a 30-day bulk "Undo". Contact His
 
 ## Key Features
 
-- **Contacts on a map** — Historical faces, home/work/custom address filters, label colours, clustering, nearby exploration, snapshot playback, and address-change trails. Saved pins and a world outline work offline; street tiles and individual address lookup are explicit online actions.
+- **Contacts on a map** — Historical faces, home/work/custom address filters, label colours, clustering, nearby exploration, and individual address-change trails. Saved pins and a world outline work offline. Street tiles and individual address lookup are explicit online actions.
 - **Photo time machine & field history** — Scrub through archived photos, compare versions, present a slideshow, and inspect past field values with observation dates.
 - **Truthful capture status** — See the last successful Google check separately from the last snapshot containing a change.
 
@@ -86,7 +86,7 @@ See [History explorers](docs/HISTORY_EXPLORERS.md) for controls, provider choice
 ### Prerequisites
 - [Bun](https://bun.sh) (v1.1+)
 - [Rust & Cargo](https://www.rust-lang.org) (MSVC toolchain)
-- Windows 10/11 with WebView2 Runtime
+- Windows with the WebView2 Runtime
 
 ### Setup & Run
 ```powershell
@@ -119,23 +119,42 @@ bun run build
 
 ## Google Cloud OAuth Setup
 
-To connect a Google account:
+Contact History is still in development and uses OAuth credentials from your own
+Google Cloud project. Open **First-time setup guide** on the **Connect Google
+Contacts** screen to follow along in the app.
 
-1. Open the [Google Cloud Console](https://console.cloud.google.com/).
-2. Create a new project (e.g. `Contact History Archive`).
-3. Under **APIs & Services** > **Library**, search for and enable the **Google People API**.
-4. Configure the **OAuth consent screen**:
-   - User Type: **External** (or Internal for Google Workspace organizations).
-   - Scopes: Add `.../auth/contacts.readonly`, `.../auth/userinfo.email`, and `openid`.
-5. Under **Credentials**, click **Create Credentials** > **OAuth client ID**:
-   - Application type: **Desktop app**.
-   - Name: `Contact History Desktop Client`.
-6. Copy the generated **Client ID** and **Client Secret**.
-7. Launch Contact History, paste the credentials into the **Connect Google** screen, and authorize via your browser.
+1. [Create a project](https://console.cloud.google.com/projectcreate), name it
+   Contact History, and select it in the project picker. Use the same project
+   throughout setup.
+2. Open the [People API](https://console.cloud.google.com/apis/library/people.googleapis.com)
+   and select **Enable**.
+3. Open [Google Auth Platform](https://console.cloud.google.com/auth/branding)
+   and select **Get started**. Enter the app name and your email where prompted.
+   For a personal Google account, choose **External**, then add the email you
+   want to connect under **Audience** → **Test users**. Under **Data Access**, add
+   `openid`, `https://www.googleapis.com/auth/userinfo.email`, and
+   `https://www.googleapis.com/auth/contacts.readonly`.
+4. Under [Clients](https://console.cloud.google.com/auth/clients), select
+   **Create client**, choose **Desktop app**, give it a name, and download the JSON.
+5. In Contact History, choose **Import Google credentials JSON**, or paste the
+   **Client ID** and **Client Secret**. Select **Connect Google**, then sign in
+   using the test account and grant read-only Contacts access in your browser.
+6. Return to Contact History and select **Capture contacts now** to create your
+   first snapshot.
+
+If Google blocks sign-in, confirm you selected the same Cloud project for every
+step and added the correct email as a test user. Google refresh tokens for
+Contacts access expire after seven days while your External project is in
+**Testing**. Reconnect in Contact History to resume captures.
 
 ---
 
 ## CLI & Headless Reference
+
+Scheduled captures run under your signed-in Windows account and can run with Contact
+History closed. If you move or reinstall the app in a different location, disable
+and re-enable the schedule in Settings so Windows uses the new executable path.
+Disable the schedule in Settings before uninstalling the app.
 
 Contact History compiles to a dual-mode native executable supporting GUI and CLI commands:
 
@@ -144,14 +163,14 @@ Contact History compiles to a dual-mode native executable supporting GUI and CLI
 contact-history.exe capture --due
 
 # Create a full portable backup of an account archive
-contact-history.exe backup <account-uuid> C:\Backups\account.contacthistory
+contact-history.exe backup <account-uuid> account.contacthistory
 
 # Restore a .contacthistory archive into a new local account ID
-contact-history.exe restore C:\Backups\account.contacthistory
+contact-history.exe restore account.contacthistory
 
 # Export a specific capture sequence to CSV or vCard
-contact-history.exe export <account-uuid> <sequence> csv C:\Backups\contacts.csv
-contact-history.exe export <account-uuid> <sequence> vcf C:\Backups\contacts.vcf
+contact-history.exe export <account-uuid> <sequence> csv contacts.csv
+contact-history.exe export <account-uuid> <sequence> vcf contacts.vcf
 
 # Import synthetic fixture files for offline testing
 bun run native import-fixture tests\fixtures\capture-1.json fixture-demo demo@example.test
@@ -164,10 +183,11 @@ bun run native import-fixture tests\fixtures\capture-2.json fixture-demo demo@ex
 
 | Item | Location / Implementation | Description |
 | :--- | :--- | :--- |
-| **Account Metadata** | `%APPDATA%\ContactHistory\accounts.json` | Non-sensitive account list and display profiles |
+| **Account Metadata** | `%APPDATA%\ContactHistory\` | Local account identifiers, email addresses, and display profiles |
 | **Account Databases** | `%APPDATA%\ContactHistory\accounts\<UUID>\archive.db` | Independent SQLite database per account |
 | **Media Cache** | `%APPDATA%\ContactHistory\accounts\<UUID>\media\` | Cached contact photo bytes with SHA-256 file keys |
-| **OAuth Credentials** | Windows Credential Manager (`keyring`) | Client secret and refresh tokens encrypted by Windows DPAPI |
+| **Google Refresh Tokens** | Windows Credential Manager (`keyring`) | Used to renew access for future captures |
+| **Desktop OAuth Client Configuration** | `%APPDATA%\ContactHistory\accounts\<UUID>\google-client.json` | Client ID and desktop client secret stored in local JSON |
 | **Task Schedule** | Windows Task Scheduler (`schtasks`) | Per-user background trigger for headless sync |
 
 ---
@@ -177,14 +197,16 @@ bun run native import-fixture tests\fixtures\capture-2.json fixture-demo demo@ex
 ### Google LLC Trademark & Service Disclaimer
 > [!NOTE]
 > **Contact History is an independent open-source project and is NOT affiliated with, sponsored by, authorized by, or endorsed by Google LLC or Alphabet Inc.**
-> "Google", "Google Contacts", "Google Cloud", and related trademarks and logos are the property of Google LLC. All API usage adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy).
+> "Google", "Google Contacts", "Google Cloud", and related trademarks and logos are the property of Google LLC.
 
 ### Data Privacy & Security Notice
 > [!IMPORTANT]
 > - Archived contact data, snapshots, profile photos, and credentials are stored **on your local machine**. Optional street maps request tiles for viewed areas; explicit address lookup sends the selected address to the configured provider. Contact names and photo bytes are not included in map-provider requests.
-> - The application does **NOT** transmit telemetry, error reports, or contact records to any third-party server or developer endpoint.
+> - The app sends no telemetry or crash reports. Google sign-in and capture communicate with Google.
+> - Disconnect removes the local refresh token and client configuration. Your local history stays available. To revoke the grant in Google, remove access in your Google Account settings.
+> - Portable backups include contact history and archived photos. Restore the archive first, then connect the same Google account to resume captures. OAuth credentials are stored separately from the backup.
 > - The application operates strictly with **read-only** Google API permissions (`contacts.readonly`). It does not have technical permission to create, edit, or delete contacts in your Google account.
-> - Users are solely responsible for protecting their local backup files (`.contacthistory`) and safeguarding their device access.
+> - Backup folders (`.contacthistory`) contain contact records and photos in readable files. Store them somewhere private.
 
 ---
 

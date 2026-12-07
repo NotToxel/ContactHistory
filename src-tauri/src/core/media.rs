@@ -69,7 +69,8 @@ pub fn for_contact(
     rows.into_iter()
         .map(|(source_url, status, hash, mime, retrieved_at)| {
             let late = status == "failed" && hash.is_some();
-            let data_url = if let (Some(hash), Some(mime)) = (hash, mime) {
+            let data_url = (|| -> Result<Option<String>> {
+                let (Some(hash), Some(mime)) = (hash, mime) else { return Ok(None) };
                 if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                     bail!("invalid archived media hash");
                 }
@@ -90,13 +91,13 @@ pub fn for_contact(
                 if actual != hash {
                     bail!("archived photo hash mismatch");
                 }
-                Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
-            } else {
-                None
-            };
+                Ok(Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes))))
+            })().ok().flatten();
             Ok(MediaView {
                 source_url,
-                status: if late { "late".into() } else { status },
+                status: if data_url.is_none() && (late || status == "available") {
+                    "failed".into()
+                } else if late { "late".into() } else { status },
                 data_url,
                 retrieved_at,
             })
@@ -188,11 +189,14 @@ pub fn avatars_for_capture(
     })?;
     let media_dir = store.account_dir(&account.id)?.join("media");
     let mut map = std::collections::HashMap::new();
-    let mut contact_preferred_urls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut resource_url_data: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
 
     for row in rows {
         let (resource_name, source_url, hash, mime, payload_opt) = row?;
+        let is_preferred = payload_opt.as_deref().and_then(preferred_photo_url)
+            .is_some_and(|preferred| preferred == source_url);
+        if !is_preferred && map.contains_key(&resource_name) {
+            continue;
+        }
         let ext = match mime.as_str() {
             "image/jpeg" => "jpg",
             "image/png" => "png",
@@ -202,33 +206,7 @@ pub fn avatars_for_capture(
         };
         let path = media_dir.join(format!("{hash}.{ext}"));
         if let Ok(bytes) = fs::read(&path) {
-            let data_url = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
-            resource_url_data.insert((resource_name.clone(), source_url), data_url);
-
-            if let Some(payload_str) = payload_opt {
-                if !contact_preferred_urls.contains_key(&resource_name) {
-                    if let Some(pref) = preferred_photo_url(&payload_str) {
-                        contact_preferred_urls.insert(resource_name.clone(), pref);
-                    }
-                }
-            }
-        }
-    }
-
-    // Resolve resource_name to preferred photo data_url
-    for (resource_name, pref_url) in &contact_preferred_urls {
-        if let Some(data_url) = resource_url_data.get(&(resource_name.clone(), pref_url.clone())) {
-            map.insert(resource_name.clone(), data_url.clone());
-        }
-    }
-
-    // For any resource_name not yet resolved (or if preferred URL wasn't matched),
-    // prioritize user-set contact photo (/contacts/) first, else any available photo
-    for ((resource_name, source_url), data_url) in resource_url_data {
-        if !map.contains_key(&resource_name) {
-            map.insert(resource_name.clone(), data_url.clone());
-        } else if source_url.contains("/contacts/") {
-            map.insert(resource_name, data_url);
+            map.insert(resource_name, format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
         }
     }
 
@@ -244,7 +222,8 @@ fn allowed(url: &Url) -> bool {
 
 pub(crate) fn media_client() -> Result<Client> {
     Ok(Client::builder()
-        .timeout(Duration::from_secs(20))
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
         .pool_max_idle_per_host(10)
         .tcp_nodelay(true)
         .redirect(Policy::custom(|attempt| {
@@ -255,6 +234,15 @@ pub(crate) fn media_client() -> Result<Client> {
             }
         }))
         .build()?)
+}
+
+pub(crate) fn connection_unavailable(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        let request_error = cause.downcast_ref::<reqwest::Error>().or_else(|| {
+            cause.downcast_ref::<std::io::Error>()?.get_ref()?.downcast_ref::<reqwest::Error>()
+        });
+        request_error.is_some_and(|error| error.is_connect() || error.is_timeout())
+    })
 }
 
 pub(crate) fn retrieve_with_client(
@@ -340,10 +328,11 @@ fn cached_media_map(
         return map;
     };
     let Ok(mut stmt) = db.prepare(
-        "SELECT o.source_url, o.sha256, m.mime, m.byte_length, m.retrieved_at \
+        "SELECT o.source_url, m.sha256, m.mime, m.byte_length, m.retrieved_at \
          FROM observation_media o \
-         JOIN media_objects m ON m.sha256 = o.sha256 \
-         WHERE o.status = 'available' AND o.sha256 IS NOT NULL",
+         LEFT JOIN media_jobs j ON j.run_id=o.run_id AND j.resource_name=o.resource_name AND j.source_url=o.source_url AND j.status='available' \
+         JOIN media_objects m ON m.sha256 = COALESCE(o.sha256, j.sha256) \
+         ORDER BY m.retrieved_at",
     ) else {
         return map;
     };
@@ -469,6 +458,7 @@ where
 
     let completed = AtomicUsize::new(0);
     let url_index = AtomicUsize::new(0);
+    let connection_lost = std::sync::atomic::AtomicBool::new(false);
     let results_map: Mutex<BTreeMap<String, Result<(String, String, i64, String), String>>> =
         Mutex::new(BTreeMap::new());
 
@@ -478,6 +468,9 @@ where
     std::thread::scope(|s| {
         for _ in 0..worker_count {
             s.spawn(|| loop {
+                if connection_lost.load(Ordering::Relaxed) {
+                    break;
+                }
                 if let Some(c) = cancel_ref {
                     if c.load(Ordering::Relaxed) {
                         break;
@@ -488,8 +481,12 @@ where
                     break;
                 }
                 let url = &unique_urls[idx];
-                let res =
-                    retrieve_with_client(&client, store, account, url).map_err(|e| e.to_string());
+                let res = retrieve_with_client(&client, store, account, url).map_err(|error| {
+                    if connection_unavailable(&error) {
+                        connection_lost.store(true, Ordering::Relaxed);
+                    }
+                    error.to_string()
+                });
 
                 {
                     let mut map = results_map.lock().unwrap();
@@ -550,6 +547,7 @@ pub fn retry_jobs(store: &Store, account: &Account) -> Result<usize> {
                 db.execute("INSERT INTO media_objects(sha256,mime,byte_length,retrieved_at) VALUES(?1,?2,?3,?4) ON CONFLICT(sha256) DO NOTHING",params![hash,mime,length,time])?;
                 db.execute("UPDATE media_jobs SET status='available',attempts=?2,sha256=?3,completed_at=?4,next_retry_at=NULL WHERE id=?1",params![id,attempts+1,hash,time])?;
             }
+            Err(error) if connection_unavailable(&error) => break,
             Err(_) => {
                 let next_attempt = attempts + 1;
                 let next =

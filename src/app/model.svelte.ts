@@ -260,6 +260,14 @@ export class AppModel {
   captures: Capture[] = $state([]);
   capture: Capture | undefined = $state();
   groups: GroupRow[] = $state([]);
+  loadingComparison = $state(false);
+  loadingSnapshots = $state(false);
+  loadingSnapshotContents = $state(false);
+  loadingContacts = $state(false);
+  loadingGroups = $state(false);
+  accountLoadRequest = 0;
+  snapshotChangeRequest = 0;
+  groupsRequest = 0;
   selectedGroups = $state<string[]>([]);
   selectedGroup = $derived(this.selectedGroups[0] ?? null);
   labelMatchMode = $state<'any' | 'all'>('any');

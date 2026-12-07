@@ -44,7 +44,10 @@ pub struct CaptureProgress {
 }
 
 fn http() -> Result<Client> {
-    Ok(Client::builder().timeout(Duration::from_secs(30)).build()?)
+    Ok(Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .build()?)
 }
 fn random_urlsafe() -> String {
     let mut bytes = [0_u8; 32];
@@ -82,6 +85,11 @@ fn connect_account(store: &Store, config: ClientConfig, expected: Option<&Accoun
     if !config.client_id.ends_with(".apps.googleusercontent.com") {
         bail!("enter a Google desktop OAuth client ID");
     }
+    let client = http()?;
+    client.get("https://accounts.google.com/.well-known/openid-configuration")
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .context("Google sign-in is unavailable. Check your internet connection and try again")?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
     let redirect = format!("http://127.0.0.1:{}/", listener.local_addr()?.port());
@@ -146,7 +154,6 @@ fn connect_account(store: &Store, config: ClientConfig, expected: Option<&Accoun
             Err(e) => return Err(e.into()),
         }
     };
-    let client = http()?;
     let token: Value = client
         .post("https://oauth2.googleapis.com/token")
         .form(&[
@@ -157,7 +164,7 @@ fn connect_account(store: &Store, config: ClientConfig, expected: Option<&Accoun
             ("grant_type", "authorization_code"),
             ("code_verifier", verifier.as_str()),
         ])
-        .send()?
+        .send().context("Could not finish Google sign-in. Check your internet connection and try again")?
         .error_for_status()?
         .json()?;
     require_contact_scope(&token)?;
@@ -172,7 +179,7 @@ fn connect_account(store: &Store, config: ClientConfig, expected: Option<&Accoun
     let identity: Value = client
         .get("https://openidconnect.googleapis.com/v1/userinfo")
         .bearer_auth(access)
-        .send()?
+        .send().context("Could not load your Google account. Check your internet connection and try again")?
         .error_for_status()?
         .json()?;
     let subject = identity
@@ -319,7 +326,9 @@ fn get_page(client: &Client, url: Url, token: &str) -> Result<Value> {
     let mut last = None;
     for attempt in 0..4 {
         match client.get(url.clone()).bearer_auth(token).send() {
-            Ok(response) if response.status().is_success() => return Ok(response.json()?),
+            Ok(response) if response.status().is_success() => {
+                return response.json().context("Could not read the Google Contacts response. Check your connection and try Capture now again");
+            }
             Ok(response) => {
                 let status = response.status();
                 let text = response.text().unwrap_or_default();
@@ -336,9 +345,11 @@ fn get_page(client: &Client, url: Url, token: &str) -> Result<Value> {
                 }
                 last = Some(format!("Google API HTTP {status}"));
             }
-            Err(e) => last = Some(e.to_string()),
+            Err(e) => return Err(e).context("Could not reach Google Contacts. Check your internet connection and try Capture now again"),
         }
-        std::thread::sleep(Duration::from_millis(500 * (1 << attempt)));
+        if attempt < 3 {
+            std::thread::sleep(Duration::from_millis(500 * (1 << attempt)));
+        }
     }
     bail!("Google API retry exhausted: {}", last.unwrap_or_default())
 }
@@ -771,6 +782,19 @@ where
 mod delta_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn stalled_contact_request_reports_connection_failure_without_retrying() {
+        let stalled_server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/", stalled_server.local_addr().unwrap())).unwrap();
+        let client = Client::builder().no_proxy().timeout(Duration::from_millis(150)).build().unwrap();
+        let error = get_page(&client, url, "fixture").unwrap_err();
+        assert!(error.to_string().contains("Check your internet connection"));
+        assert!(media::connection_unavailable(&error));
+        stalled_server.set_nonblocking(true).unwrap();
+        let _request = stalled_server.accept().unwrap();
+        assert_eq!(stalled_server.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    }
     #[test]
     fn missing_contact_scope_requires_consent_again() {
         let token = json!({"access_token":"test", "scope":"openid email"});

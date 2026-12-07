@@ -69,6 +69,7 @@ export async function selectAccount(
   this: Pick<
     AppModel,
     | 'accountProfile'
+    | 'accountLoadRequest'
     | 'capture'
     | 'captures'
     | 'chosenChange'
@@ -76,6 +77,9 @@ export async function selectAccount(
     | 'changelogRequest'
     | 'hasMoreChangelog'
     | 'loadingChangelog'
+    | 'loadingSnapshots'
+    | 'loadingSnapshotContents'
+    | 'snapshotChangeRequest'
     | 'connected'
     | 'accountHealth'
     | 'accountHealthError'
@@ -96,9 +100,15 @@ export async function selectAccount(
   >,
   account: Account,
 ): Promise<void> {
+  const request = ++this.accountLoadRequest;
+  const isCurrent = () => request === this.accountLoadRequest && this.selected?.id === account.id;
+  this.snapshotChangeRequest++;
+  this.loadingSnapshots = true;
+  this.loadingSnapshotContents = true;
   this.missingFields = [];
   this.error = '';
   this.selected = account;
+  this.accountProfile = null;
   this.accountHealth = null;
   this.accountHealthError = '';
   this.connected = false;
@@ -112,40 +122,65 @@ export async function selectAccount(
   this.offset = 0;
   this.selectedGroups = [];
   try {
-    this.accountProfile = await api.profile(account.id);
-  } catch (_) {
-    this.accountProfile = null;
-  }
-  try {
-    this.captures = await api.captures(account.id);
+    const profile = api.profile(account.id).catch(() => null);
+    const captures = await api.captures(account.id);
+    if (!isCurrent()) return;
+    this.captures = captures;
     this.capture = this.captures[0];
-    this.due = await api.due(account.id);
-    await this.refreshAccountHealth();
+    this.loadingSnapshots = false;
+    void profile.then((value) => {
+      if (isCurrent()) this.accountProfile = value;
+    });
     await this.refreshGroups();
+    if (!isCurrent()) return;
     await this.refreshContacts();
+    if (!isCurrent()) return;
+    this.loadingSnapshotContents = false;
+    const due = await api.due(account.id);
+    if (!isCurrent()) return;
+    this.due = due;
+    await this.refreshAccountHealth();
+    if (!isCurrent()) return;
     await this.refreshChanges();
+    if (!isCurrent()) return;
     if (this.captures.length > 0) {
       this.navigate('contacts');
     } else {
       this.navigate('onboarding');
     }
   } catch (e) {
-    this.error = String(e);
+    if (isCurrent()) this.error = String(e);
+  } finally {
+    if (request === this.accountLoadRequest) {
+      this.loadingSnapshots = false;
+      this.loadingSnapshotContents = false;
+    }
   }
 }
 
 export async function refreshGroups(
-  this: Pick<AppModel, 'capture' | 'groups' | 'selected'>,
+  this: Pick<AppModel, 'capture' | 'groups' | 'groupsRequest' | 'loadingGroups' | 'selected'>,
 ): Promise<void> {
-  if (!this.selected || !this.capture) {
+  const request = ++this.groupsRequest;
+  const accountId = this.selected?.id;
+  const sequence = this.capture?.sequence;
+  if (!accountId || sequence === undefined) {
     this.groups = [];
+    this.loadingGroups = false;
     return;
   }
+  this.loadingGroups = true;
+  const isCurrent = () =>
+    request === this.groupsRequest &&
+    this.selected?.id === accountId &&
+    this.capture?.sequence === sequence;
   try {
-    const fetched = await api.groups(this.selected.id, this.capture.sequence);
-    this.groups = fetched;
-  } catch (e) {
-    this.groups = [];
+    const fetched = await api.groups(accountId, sequence);
+    if (isCurrent()) this.groups = fetched;
+  } catch {
+    if (isCurrent()) this.groups = [];
+  } finally {
+    if (request === this.groupsRequest) this.loadingGroups = false;
   }
 }
 
@@ -157,6 +192,7 @@ export async function refreshContacts(
     | 'capture'
     | 'contacts'
     | 'contactsRequest'
+    | 'loadingContacts'
     | 'detail'
     | 'error'
     | 'media'
@@ -165,31 +201,43 @@ export async function refreshContacts(
   >,
 ): Promise<void> {
   const request = ++this.contactsRequest;
-  if (!this.selected || !this.capture) {
+  const accountId = this.selected?.id;
+  const sequence = this.capture?.sequence;
+  if (!accountId || sequence === undefined) {
     this.allSnapshotContacts = [];
     this.avatarMap = {};
     this.contacts = [];
+    this.loadingContacts = false;
     return;
   }
+  this.loadingContacts = true;
+  const isCurrent = () =>
+    request === this.contactsRequest &&
+    this.selected?.id === accountId &&
+    this.capture?.sequence === sequence;
   try {
     const [nextContacts, nextAvatars] = await Promise.all([
-      api.contacts(this.selected.id, this.capture.sequence, '', null, 0),
+      api.contacts(accountId, sequence, '', null, 0),
       api
-        .avatars(this.selected.id, this.capture.sequence)
+        .avatars(accountId, sequence)
         .catch(() => ({}) as Record<string, string>),
     ]);
-    if (request !== this.contactsRequest) return;
+    if (!isCurrent()) return;
     this.allSnapshotContacts = nextContacts;
     this.avatarMap = nextAvatars;
     this.updateDisplayedContacts();
   } catch (e) {
-    if (request !== this.contactsRequest) return;
+    if (!isCurrent()) return;
     this.error = String(e);
     this.allSnapshotContacts = [];
     this.contacts = [];
+  } finally {
+    if (request === this.contactsRequest) this.loadingContacts = false;
   }
-  this.detail = undefined;
-  this.media = [];
+  if (isCurrent()) {
+    this.detail = undefined;
+    this.media = [];
+  }
 }
 
 export async function backupSelected(

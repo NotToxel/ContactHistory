@@ -1,5 +1,7 @@
 <script lang="ts">
+  import LoadingSkeleton from '../../lib/LoadingSkeleton.svelte';
   import { tick } from 'svelte';
+  import CustomSelect from '../../lib/CustomSelect.svelte';
   import {
     newArchiveQuery,
     newSearchRule,
@@ -20,6 +22,7 @@
   const search = $derived(app.archiveSearch);
   let snapshots = $state<Capture[]>([]);
   let snapshotsError = $state('');
+  let snapshotsLoading = $state(false);
   let resultsHeading = $state<HTMLElement>();
   let previewElement = $state<HTMLElement>();
   let dataOpen = $state(false);
@@ -64,15 +67,18 @@
     const captures = app.captures;
     let disposed = false;
     snapshotsError = '';
+    snapshotsLoading = false;
     if (!id) {
       snapshots = [];
       return;
     }
     if (id === selected) {
       snapshots = captures;
+      snapshotsLoading = app.loadingSnapshots;
       return;
     }
     snapshots = [];
+    snapshotsLoading = true;
     void api
       .captures(id)
       .then((value) => {
@@ -80,6 +86,9 @@
       })
       .catch(() => {
         if (!disposed) snapshotsError = 'Unable to load snapshots for this account.';
+      })
+      .finally(() => {
+        if (!disposed) snapshotsLoading = false;
       });
     return () => {
       disposed = true;
@@ -247,37 +256,59 @@
         All words match within the same contact. Use field rules for more precise searches.
       </p>
       <div class="archive-scope-grid">
-        <label
-          >Account<select
-            aria-label="Search account"
+        <label>
+          Account
+          <CustomSelect
+            compact
+            disabled={search.busy}
+            ariaLabel="Search account"
             bind:value={search.query.account_id}
-            onchange={() => {
+            options={[
+              { value: null, label: 'All local accounts' },
+              ...app.accounts.map((account) => ({ value: account.id, label: account.email })),
+            ]}
+            onchange={(accountId) => {
               search.query.sequence = null;
-              if (!search.query.account_id && search.query.scope === 'snapshot')
-                search.query.scope = 'history';
+              if (!accountId && search.query.scope === 'snapshot') search.query.scope = 'history';
             }}
-          >
-            <option value={null}>All local accounts</option>{#each app.accounts as account}<option
-                value={account.id}>{account.email}</option
-              >{/each}
-          </select></label
-        >
-        <label
-          >Search in<select aria-label="Archive search scope" bind:value={search.query.scope}
-            ><option value="latest">Latest snapshot</option><option
-              value="snapshot"
-              disabled={!search.query.account_id}>Selected snapshot</option
-            ><option value="history">All archived history</option></select
-          ></label
-        >
-        {#if search.query.scope === 'snapshot'}<label
-            >Snapshot<select aria-label="Search snapshot" bind:value={search.query.sequence}
-              ><option value={null}>Choose a snapshot</option>{#each snapshots as capture}<option
-                  value={capture.sequence}
-                  >#{capture.sequence} · {date(capture.committed_at)}</option
-                >{/each}</select
-            ></label
-          >{/if}
+          />
+        </label>
+        <label>
+          Search in
+          <CustomSelect
+            compact
+            disabled={search.busy}
+            ariaLabel="Archive search scope"
+            bind:value={search.query.scope}
+            options={[
+              { value: 'latest', label: 'Latest snapshot' },
+              { value: 'snapshot', label: 'Selected snapshot', disabled: !search.query.account_id },
+              { value: 'history', label: 'All archived history' },
+            ]}
+          />
+        </label>
+        {#if search.query.scope === 'snapshot'}
+          <label>
+            Snapshot
+            {#if snapshotsLoading}
+              <LoadingSkeleton variant="control" label="Loading archive snapshots" />
+            {:else}
+            <CustomSelect
+              compact
+              disabled={search.busy}
+              ariaLabel="Search snapshot"
+              bind:value={search.query.sequence}
+              options={[
+                { value: null, label: 'Choose a snapshot' },
+                ...snapshots.map((capture) => ({
+                  value: capture.sequence,
+                  label: `#${capture.sequence} · ${date(capture.committed_at)}`,
+                })),
+              ]}
+            />
+            {/if}
+          </label>
+        {/if}
         <label
           >Captured from<input
             type="date"
@@ -296,33 +327,53 @@
       {#if snapshotsError}<p class="settings-error" role="alert">{snapshotsError}</p>{/if}
       {#if search.query.mode === 'changes'}
         <div class="archive-change-filters">
-          <label
-            >Change type<select bind:value={search.query.change_kind} aria-label="Change type"
-              ><option value="">Any change</option><option value="added">Contact added</option
-              ><option value="changed">Contact changed</option><option value="removed"
-                >Contact removed</option
-              ></select
-            ></label
-          >
-          <label
-            >Changed field<select bind:value={search.query.changed_field} aria-label="Changed field"
-              >{#each searchFields as [value, label]}<option {value}
-                  >{value === 'any' ? 'Any field' : label}</option
-                >{/each}</select
-            ></label
-          >
+          <label>
+            Change type
+            <CustomSelect
+              compact
+              disabled={search.busy}
+              ariaLabel="Change type"
+              bind:value={search.query.change_kind}
+              options={[
+                { value: '', label: 'Any change' },
+                { value: 'added', label: 'Contact added' },
+                { value: 'changed', label: 'Contact changed' },
+                { value: 'removed', label: 'Contact removed' },
+              ]}
+            />
+          </label>
+          <label>
+            Changed field
+            <CustomSelect
+              compact
+              disabled={search.busy}
+              ariaLabel="Changed field"
+              bind:value={search.query.changed_field}
+              options={searchFields.map(([value, label]) => ({ value, label }))}
+            />
+          </label>
         </div>
       {/if}
       <div class="archive-rules-heading">
-        <strong>Field rules</strong><label
-          >Match<select bind:value={search.query.match_mode} aria-label="Rule matching"
-            ><option value="all">All rules</option><option value="any">Any rule</option></select
-          ></label
-        >
+        <strong>Field rules</strong>
+        <label>
+          Match
+          <CustomSelect
+            compact
+            disabled={search.busy}
+            ariaLabel="Rule matching"
+            bind:value={search.query.match_mode}
+            options={[
+              { value: 'all', label: 'All rules' },
+              { value: 'any', label: 'Any rule' },
+            ]}
+          />
+        </label>
       </div>
       {#each search.query.rules as rule, index}<ArchiveSearchRule
           {rule}
           {index}
+          disabled={search.busy}
           changes={search.query.mode === 'changes'}
           onremove={() => (search.query.rules = search.query.rules.filter((_, i) => i !== index))}
         />{/each}
@@ -384,7 +435,9 @@
   {#if search.changed}<p class="archive-search-notice" role="status">
       Filters changed. Search again to update the results below.
     </p>{/if}
-  {#if !search.searched && !search.busy}
+  {#if search.busy && search.hits.length === 0}
+    <LoadingSkeleton label="Searching the archive" rows={5} />
+  {:else if !search.searched}
     <section class="archive-search-start">
       <h2>What would you like to find?</h2>
       <p>Choose a starting point, adjust the conditions, then search.</p>

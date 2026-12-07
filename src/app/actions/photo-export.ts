@@ -27,11 +27,12 @@ export function openPhotoExport(
 }
 
 export function detailPhotoUrl(
-  this: Pick<AppModel, 'avatarMap' | 'detail' | 'media' | 'selectedPhotoUrl'>,
+  this: Pick<AppModel, 'avatarMap' | 'detail' | 'media' | 'previewSequence' | 'selectedPhotoUrl'>,
 ): string | null {
   if (!this.detail) return null;
-  const photos = getContactPhotos(this.detail, this.media, this.avatarMap);
-  const photo = photos.find((item) => item.url === this.selectedPhotoUrl) ?? photos[0];
+  const photos = getContactPhotos(this.detail, this.media, this.previewSequence === null ? this.avatarMap : {});
+  const photo = photos.find((item) => item.url === this.selectedPhotoUrl && item.displayUrl)
+    ?? photos.find((item) => item.displayUrl) ?? photos[0];
   if (!photo) return null;
   if (/^https?:\/\//.test(photo.url) || photo.url.startsWith('data:image/')) return photo.url;
   return photo.displayUrl.startsWith('data:image/') ? photo.displayUrl : null;

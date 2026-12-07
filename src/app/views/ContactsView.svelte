@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadingSkeleton from '../../lib/LoadingSkeleton.svelte';
   import { tick } from 'svelte';
   import ContactsTableHeader from './ContactsTableHeader.svelte';
   import ContactsToolbar from './ContactsToolbar.svelte';
@@ -122,6 +123,11 @@
     </colgroup>
     <ContactsTableHeader {app} />
     <tbody>
+      {#if app.loadingSnapshotContents || app.loadingContacts}
+        <tr><td colspan={app.activeColKeys.length}>
+          <LoadingSkeleton variant="contacts" label="Loading snapshot contacts" rows={7} />
+        </td></tr>
+      {:else}
       {#if app.favouriteContacts.length > 0}
         <tr class="table-section-row">
           <td colspan={app.activeColKeys.length}>
@@ -213,6 +219,7 @@
             </div>
           </td>
         </tr>
+      {/if}
       {/if}
     </tbody>
   </table>

@@ -1,7 +1,7 @@
 import { type SelectOption } from '../lib/CustomSelect.svelte';
 import { getCountryOptions } from '../lib/phone';
 export const countryOptions: SelectOption[] = getCountryOptions();
-export const densityOptions: SelectOption[] = [
+export const densityOptions: SelectOption<'comfortable' | 'compact'>[] = [
   { value: 'comfortable', label: 'Comfortable', sublabel: 'Spacious contact rows' },
   { value: 'compact', label: 'Compact', sublabel: 'Dense table rows' },
 ];

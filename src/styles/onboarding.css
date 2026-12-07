@@ -2,7 +2,7 @@
 .onboarding-screen {
   flex: 1;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   padding: 32px 24px;
   overflow-y: auto;
@@ -12,6 +12,7 @@
 
 .onboarding-card {
   width: 100%;
+  margin-block: auto;
   max-width: 480px;
   display: flex;
   flex-direction: column;
@@ -22,6 +23,56 @@
   border: 1px solid var(--google-border);
   border-radius: 16px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05);
+}
+
+.onboarding-setup {
+  max-width: 540px;
+  padding: 28px clamp(16px, 4vw, 32px);
+}
+
+.onboarding-development {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--google-border);
+  border-radius: 10px;
+  background: var(--google-surface);
+  color: var(--google-text);
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.onboarding-development .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.onboarding-development p,
+.oauth-import p {
+  margin: 4px 0 0;
+  color: var(--google-text-secondary);
+}
+
+.oauth-import {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+
+.oauth-import label {
+  font-weight: 500;
+}
+
+.oauth-import input {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.oauth-import .oauth-import-error {
+  color: var(--google-danger);
 }
 
 .onboarding-icon-circle {
@@ -110,7 +161,7 @@
 .oauth-help-content {
   padding: 6px 16px 14px 16px;
   border-top: 1px solid var(--google-border-subtle);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--google-text);
 }
@@ -125,6 +176,10 @@
 
 .oauth-help-steps li {
   padding-left: 2px;
+}
+
+.oauth-help-steps code {
+  overflow-wrap: anywhere;
 }
 
 .inline-link-btn {
@@ -150,7 +205,6 @@
   padding: 6px 8px;
   background-color: var(--google-surface);
   border-radius: 6px;
-  border-left: 3px solid var(--google-blue);
 }
 
 .oauth-help-note code {

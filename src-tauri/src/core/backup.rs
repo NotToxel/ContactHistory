@@ -53,6 +53,9 @@ pub fn create_with_progress(
             std::time::Duration::from_millis(100),
             None,
         )?;
+        // The copied database inherits WAL mode. Make the portable copy standalone
+        // before hashing it so a read-only restore does not need SQLite sidecars.
+        target.pragma_update(None, "journal_mode", "DELETE")?;
         drop(target);
         let mut files = Vec::new();
         let db_path = temp.join("archive.db");
@@ -277,6 +280,8 @@ mod tests {
             "Copying photos: 0 of 1", "Copying photos: 1 of 1", "Finishing backup…"
         ]);
         assert!(archive.join("manifest.json").is_file());
+        assert!(!archive.join("archive.db-wal").exists());
+        assert!(!archive.join("archive.db-shm").exists());
         let destination = Store::new(temp.path().join("restored")).unwrap();
         let imported = restore(&destination, &archive).unwrap();
         assert_eq!(capture::captures(&destination, &imported).unwrap().len(), 1);

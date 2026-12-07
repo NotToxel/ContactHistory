@@ -1,12 +1,15 @@
-<script lang="ts">
-  import { tick } from 'svelte';
-
-  export interface SelectOption {
-    value: string | number;
+<script module lang="ts">
+  export interface SelectOption<T = string | number> {
+    value: T;
     label: string;
     sublabel?: string;
     icon?: string;
+    disabled?: boolean;
   }
+</script>
+
+<script lang="ts" generics="Value extends string | number | null">
+  import { tick } from 'svelte';
 
   let {
     value = $bindable(),
@@ -18,10 +21,11 @@
     id = '',
     ariaLabel = '',
     maxWidth = '',
+    compact = false,
     onchange,
   }: {
-    value?: string | number;
-    options: SelectOption[];
+    value?: Value;
+    options: SelectOption<Value>[];
     placeholder?: string;
     disabled?: boolean;
     searchable?: boolean;
@@ -29,7 +33,8 @@
     id?: string;
     ariaLabel?: string;
     maxWidth?: string;
-    onchange?: (val: any) => void;
+    compact?: boolean;
+    onchange?: (val: Value) => void;
   } = $props();
 
   let open = $state(false);
@@ -53,7 +58,8 @@
     const below = window.innerHeight - rect.bottom - gap - edge;
     const above = rect.top - gap - edge;
     const height = Math.max(0, Math.min(280, Math.max(below, above)));
-    const width = Math.min(rect.width, window.innerWidth - edge * 2);
+    const preferredWidth = compact ? Math.max(rect.width, 200) : rect.width;
+    const width = Math.min(preferredWidth, window.innerWidth - edge * 2);
     const left = Math.max(edge, Math.min(rect.left, window.innerWidth - width - edge));
     menuStyle =
       below >= Math.min(280, above)
@@ -63,6 +69,10 @@
 
   $effect(() => {
     if (!open) return;
+    if (disabled) {
+      close();
+      return;
+    }
     window.addEventListener('scroll', positionMenu, true);
     return () => window.removeEventListener('scroll', positionMenu, true);
   });
@@ -85,8 +95,8 @@
     open = !open;
     if (open) {
       searchQuery = '';
-      const currentIdx = filteredOptions.findIndex((o) => o.value === value);
-      highlightedIndex = currentIdx >= 0 ? currentIdx : 0;
+      const currentIdx = filteredOptions.findIndex((o) => o.value === value && !o.disabled);
+      highlightedIndex = currentIdx >= 0 ? currentIdx : filteredOptions.findIndex((o) => !o.disabled);
       await tick();
       positionMenu();
       if (searchable && searchInputEl) {
@@ -103,7 +113,8 @@
     searchQuery = '';
   }
 
-  function selectOption(opt: SelectOption) {
+  function selectOption(opt: SelectOption<Value>) {
+    if (opt.disabled || disabled) return;
     value = opt.value;
     onchange?.(opt.value);
     close();
@@ -142,20 +153,31 @@
       return;
     }
 
-    if (event.key === 'ArrowDown') {
+    if (
+      (event.key === 'Home' || event.key === 'End') &&
+      !(event.target instanceof HTMLInputElement)
+    ) {
       event.preventDefault();
-      if (filteredOptions.length > 0) {
-        highlightedIndex = (highlightedIndex + 1) % filteredOptions.length;
-        scrollHighlightedIntoView();
-      }
+      const direction = event.key === 'Home' ? 1 : -1;
+      let index = direction === 1 ? 0 : filteredOptions.length - 1;
+      while (filteredOptions[index]?.disabled) index += direction;
+      highlightedIndex = filteredOptions[index] ? index : -1;
+      scrollHighlightedIntoView();
       return;
     }
 
-    if (event.key === 'ArrowUp') {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      if (filteredOptions.length > 0) {
-        highlightedIndex = (highlightedIndex - 1 + filteredOptions.length) % filteredOptions.length;
-        scrollHighlightedIntoView();
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const count = filteredOptions.length;
+      const start = highlightedIndex < 0 && direction < 0 ? 0 : highlightedIndex;
+      for (let step = 1; step <= count; step++) {
+        const nextIndex = (start + direction * step + count) % count;
+        if (!filteredOptions[nextIndex].disabled) {
+          highlightedIndex = nextIndex;
+          scrollHighlightedIntoView();
+          break;
+        }
       }
       return;
     }
@@ -170,6 +192,7 @@
 
     if (event.key === 'Tab') {
       close();
+      rootEl?.querySelector<HTMLButtonElement>('.custom-select-trigger')?.focus();
     }
   }
 </script>
@@ -192,6 +215,7 @@
   class="custom-select"
   bind:this={rootEl}
   class:disabled
+  class:compact
   class:open
   style={maxWidth ? `max-width: ${maxWidth};` : undefined}
 >
@@ -240,7 +264,6 @@
             bind:this={searchInputEl}
             bind:value={searchQuery}
             placeholder={searchPlaceholder}
-            onkeydown={handleListKeydown}
             oninput={() => {
               highlightedIndex = 0;
             }}
@@ -275,6 +298,7 @@
               class:highlighted={isHighlighted}
               role="option"
               aria-selected={isSelected}
+              disabled={option.disabled}
               onclick={() => selectOption(option)}
               onmouseenter={() => {
                 highlightedIndex = index;
@@ -316,6 +340,11 @@
   .custom-select.disabled {
     opacity: 0.55;
     pointer-events: none;
+  }
+
+  .custom-select.compact {
+    min-width: 0;
+    max-width: none;
   }
 
   .custom-select-trigger {
@@ -396,8 +425,8 @@
     z-index: 1200;
     background-color: var(--surface-base);
     border: 1px solid var(--google-border);
-    border-radius: 10px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+    border-radius: var(--menu-radius);
+    box-shadow: var(--menu-shadow);
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -487,7 +516,7 @@
     border: none;
     background: transparent;
     color: var(--google-text);
-    border-radius: 6px;
+    border-radius: var(--menu-item-radius);
     font-family: inherit;
     font-size: 13px;
     text-align: left;
@@ -496,7 +525,7 @@
     box-sizing: border-box;
   }
 
-  .custom-select-item:hover,
+  .custom-select-item:hover:not(:disabled),
   .custom-select-item.highlighted {
     background-color: var(--google-surface-hover);
   }
@@ -505,6 +534,11 @@
     background-color: var(--google-blue-surface);
     color: var(--google-blue);
     font-weight: 500;
+  }
+
+  .custom-select-item:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
 
   .item-content {
@@ -545,37 +579,5 @@
     font-size: 13px;
     color: var(--google-text-secondary);
     text-align: center;
-  }
-
-  /* Dark mode specific enhancements */
-  :root[data-theme='dark'] .custom-select-trigger {
-    background-color: #20262f;
-    border-color: #3b4654;
-  }
-
-  :root[data-theme='dark'] .custom-select-trigger:hover:not(:disabled) {
-    background-color: #28303c;
-    border-color: #505e70;
-  }
-
-  :root[data-theme='dark'] .custom-select-menu {
-    background-color: #20262f;
-    border-color: #3b4654;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  }
-
-  :root[data-theme='dark'] .search-box {
-    background-color: #171b21;
-    border-bottom-color: #303b49;
-  }
-
-  :root[data-theme='dark'] .custom-select-item:hover,
-  :root[data-theme='dark'] .custom-select-item.highlighted {
-    background-color: #29323e;
-  }
-
-  :root[data-theme='dark'] .custom-select-item.selected {
-    background-color: #243951;
-    color: var(--google-blue);
   }
 </style>

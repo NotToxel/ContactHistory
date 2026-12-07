@@ -212,5 +212,6 @@ export interface PhotoExportResult {
   exported_photos: number;
   skipped_no_photo: number;
   skipped_default: number;
+  failed_photos: number;
   destination: string;
 }

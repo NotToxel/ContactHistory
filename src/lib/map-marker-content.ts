@@ -66,6 +66,14 @@ export function groupMarkerContent(
   selected: boolean,
 ) {
   const people = distinctPeople(rows);
+  if (people.length === 1) {
+    const row = people[0];
+    const element = document.createElement('div');
+    element.className = 'contact-map-single-person';
+    element.setAttribute('aria-label', row.display_name);
+    element.append(contactMarkerContent(row, markerStyle, color(row)));
+    return element;
+  }
   const preview = clusterPortraitLayout(
     people.length,
     markerStyle === 'faces' ? groupStyle : 'number',
@@ -116,10 +124,12 @@ export function groupPopupContent(
   choose: (row: MapAddress) => void,
   viewAll: () => void,
   close: () => void,
+  mapWidth: number,
 ) {
   const people = distinctPeople(rows).sort((a, b) => a.display_name.localeCompare(b.display_name));
   const popup = document.createElement('section');
   popup.className = 'map-group-popup';
+  popup.style.width = `${Math.min(340, Math.max(1, mapWidth - 40))}px`;
   const header = document.createElement('header');
   const title = document.createElement('strong');
   title.textContent = 'Contacts here';
@@ -137,7 +147,8 @@ export function groupPopupContent(
   header.append(title, closeButton);
   popup.append(header);
   const list = document.createElement('ul');
-  const shown = people.slice(0, 4);
+  const shown = people.slice(0, 6);
+  list.style.setProperty('--preview-columns', String(Math.min(3, shown.length)));
   shown.forEach((row) => {
     const item = document.createElement('li');
     const button = document.createElement('button');
@@ -149,24 +160,29 @@ export function groupPopupContent(
     avatar.className = 'map-group-popup-avatar';
     avatar.style.setProperty('--marker-color', color(row));
     addPortrait(avatar, row, true);
-    button.append(avatar);
+    const name = document.createElement('span');
+    name.className = 'map-group-popup-name';
+    name.textContent = row.display_name;
+    button.append(avatar, name);
     item.append(button);
     list.append(item);
   });
-  if (people.length > shown.length) {
-    const more = document.createElement('li');
-    more.className = 'map-group-popup-more';
-    more.textContent = `+${people.length - shown.length}`;
-    more.setAttribute('aria-hidden', 'true');
-    list.append(more);
-  }
   popup.append(list);
+  const footer = document.createElement('footer');
+  if (people.length > shown.length) {
+    const more = document.createElement('span');
+    more.className = 'map-group-popup-more';
+    more.textContent = `+${people.length - shown.length} more`;
+    more.setAttribute('aria-hidden', 'true');
+    footer.append(more);
+  }
   const showAll = document.createElement('button');
   showAll.type = 'button';
   showAll.className = 'map-group-popup-view-all';
   showAll.textContent = `View all ${people.length} contacts`;
   showAll.onclick = viewAll;
-  popup.append(showAll);
+  footer.append(showAll);
+  popup.append(footer);
   popup.onkeydown = (event) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();

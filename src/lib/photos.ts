@@ -63,7 +63,7 @@ export function getContactPhotos(
     const match = mediaList.find((m) => m.source_url === url && m.data_url);
     if (match?.data_url) return match.data_url;
     if (avatarMap[url]) return avatarMap[url];
-    return url;
+    return url.startsWith('data:image/') ? url : '';
   }
 
   // 1. Process explicit photos from payload
@@ -120,15 +120,15 @@ export function getContactPhotos(
     const isProfile = m.source_url.includes('/a/') || m.source_url.includes('/a-/');
     items.push({
       url: m.source_url,
-      displayUrl: m.data_url || m.source_url,
+      displayUrl: m.data_url || '',
       type: isContact ? 'contact' : isProfile ? 'profile' : 'other',
       label: isContact ? 'Contact photo' : isProfile ? 'Google profile photo' : 'Photo',
       sourceEmail: isProfile ? getProfilePhotoSourceEmail(payload) : undefined,
     });
   }
 
-  // 3. Fallback from avatarMap if no photos found yet
-  if (items.length === 0 && avatarMap[c.resource_name]) {
+  // The snapshot avatar may be available before the individual photo records load.
+  if (!items.some((item) => item.displayUrl) && avatarMap[c.resource_name]) {
     items.push({
       url: avatarMap[c.resource_name],
       displayUrl: avatarMap[c.resource_name],

@@ -36,6 +36,7 @@ pub struct PhotoExportResult {
     pub exported_photos: usize,
     pub skipped_no_photo: usize,
     pub skipped_default: usize,
+    pub failed_photos: usize,
     pub destination: String,
 }
 
@@ -247,26 +248,13 @@ fn fetch_photo_bytes(
     account: &Account,
     original_url: &str,
     cached_fallback: Option<(&str, &str)>,
+    connection_lost: &std::sync::atomic::AtomicBool,
 ) -> Result<(Vec<u8>, &'static str)> {
-    if let Some(client) = client {
-        let high_res_url = upgrade_to_high_res(original_url);
-        // 1. Try high-res (=s0) URL
-        if let Ok(bytes) = download_url_bytes(client, &high_res_url) {
-            if let Ok(ext) = detect_extension(&bytes) {
-                return Ok((bytes, ext));
-            }
-        }
-        // 2. If high-res failed and was different, try original URL
-        if high_res_url != original_url {
-            if let Ok(bytes) = download_url_bytes(client, original_url) {
-                if let Ok(ext) = detect_extension(&bytes) {
-                    return Ok((bytes, ext));
-                }
-            }
-        }
+    if let Some(encoded) = original_url.strip_prefix("data:image/").and_then(|data| data.split_once(',')) {
+        let bytes = STANDARD.decode(encoded.1)?;
+        let ext = detect_extension(&bytes)?;
+        return Ok((bytes, ext));
     }
-
-    // 3. Fallback to locally cached photo in store media directory
     if let Some((hash, ext_hint)) = cached_fallback {
         let media_dir = store.account_dir(&account.id)?.join("media");
         let path = media_dir.join(format!("{hash}.{ext_hint}"));
@@ -280,8 +268,29 @@ fn fetch_photo_bytes(
             return Ok((bytes, ext));
         }
     }
-
-    bail!("unable to retrieve photo for {}", original_url);
+    if let Some(client) = client {
+        let high_res_url = upgrade_to_high_res(original_url);
+        for url in std::iter::once(high_res_url.as_str())
+            .chain((high_res_url != original_url).then_some(original_url))
+        {
+            if connection_lost.load(Ordering::Relaxed) {
+                break;
+            }
+            match download_url_bytes(client, url) {
+                Ok(bytes) => {
+                    if let Ok(ext) = detect_extension(&bytes) {
+                        return Ok((bytes, ext));
+                    }
+                }
+                Err(error) if media::connection_unavailable(&error) => {
+                    connection_lost.store(true, Ordering::Relaxed);
+                    break;
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    bail!("This photo is unavailable in the local archive and could not be downloaded. Check your connection and try again.");
 }
 
 fn unique_filename(base_name: &str, ext: &str, used: &mut HashSet<String>) -> String {
@@ -433,6 +442,7 @@ where
     progress_callback(0, total_photos_to_fetch, "Starting export...");
 
     let client_opt = media::media_client().ok();
+    let connection_lost = std::sync::atomic::AtomicBool::new(false);
 
     // Concurrent fetching of photo bytes
     let completed_counter = AtomicUsize::new(0);
@@ -467,6 +477,7 @@ where
                         account,
                         &task.photo_url,
                         fallback_ref,
+                        &connection_lost,
                     );
 
                     if let Ok((bytes, ext)) = res {
@@ -533,6 +544,7 @@ where
         exported_photos,
         skipped_no_photo,
         skipped_default,
+        failed_photos: total_photos_to_fetch - exported_photos,
         destination: destination.to_string_lossy().to_string(),
     })
 }
@@ -622,6 +634,7 @@ fn load_single_photo(
     fetch_photo_bytes(
         &media::media_client().ok(), store, account, photo_url,
         cached.as_ref().map(|(hash, ext)| (hash.as_str(), *ext)),
+        &std::sync::atomic::AtomicBool::new(false),
     )
 }
 

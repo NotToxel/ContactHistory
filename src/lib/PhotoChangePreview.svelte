@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadingSkeleton from './LoadingSkeleton.svelte';
   import { api, type MediaView } from './ipc';
   import { getPhotoUrl } from '../app/actions/avatars';
 
@@ -77,7 +78,7 @@
       {#if beforeUrl && beforeImage}
         <img src={beforeImage} alt="Previous" />
       {:else if beforeUrl && loading}
-        <span class="photo-change-status">Loading photo…</span>
+        <LoadingSkeleton variant="avatar" label="Loading previous photo" />
       {:else if beforeUrl}
         <span class="photo-change-status">Archived photo unavailable</span>
       {:else}
@@ -92,7 +93,7 @@
       {#if afterUrl && afterImage}
         <img src={afterImage} alt="Updated" />
       {:else if afterUrl && loading}
-        <span class="photo-change-status">Loading photo…</span>
+        <LoadingSkeleton variant="avatar" label="Loading updated photo" />
       {:else if afterUrl}
         <span class="photo-change-status">Archived photo unavailable</span>
       {:else}

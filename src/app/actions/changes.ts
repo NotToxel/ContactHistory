@@ -7,6 +7,7 @@ export async function refreshChanges(
     | 'captures'
     | 'changes'
     | 'chosenChange'
+    | 'loadingComparison'
     | 'compareBaseSeq'
     | 'compareTargetSeq'
     | 'selected'
@@ -16,6 +17,7 @@ export async function refreshChanges(
     this.changes = [];
     return;
   }
+  this.loadingComparison = true;
   this.compareTargetSeq = this.capture.sequence;
   const prior = this.captures.find((c) => c.sequence < this.capture!.sequence);
   this.compareBaseSeq = prior ? prior.sequence : this.capture.sequence;
@@ -29,8 +31,10 @@ export async function refreshChanges(
         this.compareTargetSeq,
       );
     }
-  } catch (e) {
+  } catch {
     this.changes = [];
+  } finally {
+    this.loadingComparison = false;
   }
   this.chosenChange = undefined;
 }
@@ -41,6 +45,7 @@ export async function refreshChangesComparison(
     | 'busy'
     | 'changes'
     | 'chosenChange'
+    | 'loadingComparison'
     | 'compareBaseSeq'
     | 'compareTargetSeq'
     | 'error'
@@ -52,6 +57,7 @@ export async function refreshChangesComparison(
     return;
   }
   this.busy = true;
+  this.loadingComparison = true;
   try {
     if (this.compareBaseSeq === this.compareTargetSeq) {
       this.changes = await api.changes(this.selected.id, this.compareTargetSeq, 0);
@@ -67,6 +73,7 @@ export async function refreshChangesComparison(
     this.error = String(e);
   } finally {
     this.busy = false;
+    this.loadingComparison = false;
   }
   this.chosenChange = undefined;
 }

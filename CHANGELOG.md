@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 — 2026-12-06
+
+- Guide first-time Google Cloud setup and import Desktop OAuth credentials from the downloaded JSON file.
+- Update the map workspace and address search, with local Google pin caching and improved map controls.
+- Refine Archive Search, contact navigation, loading states, photo browsing and exports, and account status.
+- Refresh the app icon, desktop controls, and light and dark styling.
+- Base scheduled capture intervals on the last successful Google check, including checks that found no changes.
+- Scope the Windows logon trigger to the signed-in user so schedule registration can work without elevation.
+- Write portable backups with a standalone SQLite database so restore does not depend on journal sidecar files.
+
 ## 0.4.2 — 2026-11-27
 
 ### Improved

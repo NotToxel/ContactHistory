@@ -57,14 +57,14 @@
   border: 1px solid var(--google-border);
   color: var(--google-text);
   padding: 8px 18px;
-  border-radius: 18px;
+  border-radius: var(--action-radius);
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.15s;
 }
 
-.btn-secondary:hover {
+.btn-secondary:hover:not(:disabled) {
   background-color: var(--google-surface-hover);
 }
 
@@ -73,14 +73,14 @@
   border: none;
   color: var(--on-accent);
   padding: 8px 22px;
-  border-radius: 18px;
+  border-radius: var(--action-radius);
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.15s;
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
   background-color: var(--google-blue-hover);
 }
 

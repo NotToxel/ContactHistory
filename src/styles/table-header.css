@@ -193,12 +193,10 @@
   left: -8px !important;
   width: 216px !important;
   padding: 6px 0;
-  border-radius: 12px;
+  border-radius: var(--menu-radius);
   background: var(--surface-base);
   border: 1px solid var(--google-border);
-  box-shadow:
-    0 10px 32px rgba(0, 0, 0, 0.28),
-    0 2px 6px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--menu-shadow);
   z-index: 1000 !important;
   display: flex;
   flex-direction: column;

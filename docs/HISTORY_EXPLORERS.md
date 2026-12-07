@@ -2,7 +2,7 @@
 
 ## Contacts on a map
 
-The map has its own snapshot timeline, covering all captures. Opening an archived
+The map has its own snapshot picker, covering all captures. Opening an archived
 contact explicitly changes the main contact workspace; map browsing alone does not.
 
 ### Workspace
@@ -110,10 +110,10 @@ Free plans require the logo; paid accounts can disable it in Map settings while
 retaining copyright text. Mapping uses [Leaflet](https://leafletjs.com/), credited
 here rather than as a map-control link.
 
-History shows address observations through the selected snapshot. Dashed trails
-connect unambiguous same-type transitions; multiple simultaneous addresses,
-deleted contacts, and missing addresses break the trail. Dates are observation
-dates, not proof of a physical move or live whereabouts.
+History lists the selected address’s recorded changes through the selected
+snapshot. Dashed trails show unambiguous changes within the same address type.
+Addresses without both locations remain readable in the list. Capture dates
+indicate when the archive observed each address.
 
 ### Reference application
 
@@ -122,7 +122,7 @@ com.kana.contactsonmap](https://play.google.com/store/apps/details?hl=en_GB&id=c
 through its public listing and six promotional screenshots on 11 November 2026.
 Implemented its documented faces, marker styles, search, clusters, group colours,
 notes, directions, and nearby exploration within the existing desktop visual
-system, then added archive playback and address trails. This does not establish
+system, then added historical address trails. This does not establish
 exhaustive parity with every setting in an installed Android version. Contact
 creation/editing shown in its promotional material is outside this app's read-only
 Google access.

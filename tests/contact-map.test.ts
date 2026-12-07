@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import {
   addressMovements,
-  movementTrails,
+  clusterPortraitLayout,
+  contactAddressMovements,
   movementPath,
   filterMapAddresses,
   validCoordinates,
@@ -57,16 +58,21 @@ test('sidebar groups require distinct contacts with the same archived address', 
   expect(isSameAddressGroup([row({ address_key: '' }), row({ resource_name: 'people/b', address_key: '' })])).toBe(false);
 });
 
-test('shared pins include different address text but require the same coordinates and distinct contacts', () => {
+test('shared pins require the same coordinates and distinct address rows', () => {
   const location = { latitude: 51.5, longitude: -0.1, label: '', source: 'manual' };
   const first = row({ location });
   const second = row({ resource_name: 'people/b', address_key: 'different', location: { ...location } });
   expect(isSameLocationGroup([first, second])).toBe(true);
+  expect(isSameLocationGroup([first, { ...first, address_type: 'work' }])).toBe(true);
   expect(isSameLocationGroup([first, { ...second, location: { ...location, latitude: 51.501 } }])).toBe(false);
   expect(isSameLocationGroup([first, { ...second, location: { ...location, longitude: -0.101 } }])).toBe(false);
   expect(isSameLocationGroup([first, row({ resource_name: 'people/b' })])).toBe(false);
   expect(isSameLocationGroup([first, first])).toBe(false);
   expect(isSameLocationGroup([])).toBe(false);
+});
+test('a single portrait marker has an overflow badge only for additional people', () => {
+  expect(clusterPortraitLayout(1, 'single').badge).toBe('');
+  expect(clusterPortraitLayout(3, 'single').badge).toBe('+2');
 });
 test('label all matching, exclusions, photo and location filters intersect', () => {
   const family = 'contactGroups/family';
@@ -226,10 +232,34 @@ test('selected movement history is chronological, ends at the capture, and keeps
     observation(3, []),
     observation(4, [a]),
   ];
-  expect(movementTrails([], [a], history, a, 4)).toEqual([{ before: a, after: b }]);
-  expect(movementTrails([], [b], [], b, 2)).toEqual([]);
-  expect(movementTrails([a], [b], [], undefined, 2)).toEqual([{ before: a, after: b }]);
-  expect(movementTrails([], [b], history, row({ resource_name: 'people/other' }), 5)).toEqual([]);
+  expect(contactAddressMovements(history, a, 4)).toEqual([
+    { before: a, after: b, sequence: 2, committed_at: '' },
+  ]);
+  expect(contactAddressMovements([], b, 2)).toEqual([]);
+  expect(contactAddressMovements(history, row({ resource_name: 'people/other' }), 5)).toEqual([]);
+});
+test('moves match within each address type and ignore unchanged entries of the same type', () => {
+  const home = row();
+  const otherHome = row({ address_key: 'second-home' });
+  const work = row({ address_type: 'work', address_key: 'old-work' });
+  const newHome = row({ address_key: 'new-home' });
+  const newWork = row({ address_type: 'work', address_key: 'new-work' });
+  expect(addressMovements([home, work, otherHome], [newWork, otherHome, newHome])).toEqual([
+    { before: work, after: newWork },
+    { before: home, after: newHome },
+  ]);
+  expect(addressMovements([home, otherHome, work], [newWork, home, otherHome])).toEqual([
+    { before: work, after: newWork },
+  ]);
+  expect(addressMovements([home, otherHome], [newHome, row({ address_key: 'third-home' })])).toEqual([]);
+  const observations = [
+    { sequence: 1, committed_at: '', addresses: [home, otherHome] },
+    { sequence: 2, committed_at: '', addresses: [newHome, otherHome] },
+  ];
+  expect(contactAddressMovements(observations, otherHome, 2)).toEqual([]);
+  expect(contactAddressMovements(observations, newHome, 2)).toEqual([
+    { before: home, after: newHome, sequence: 2, committed_at: '' },
+  ]);
 });
 
 test('movement paths use corrected endpoints, skip missing or identical positions, and cross the nearest date line', () => {

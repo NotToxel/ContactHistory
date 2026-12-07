@@ -17,19 +17,20 @@
   const date = (value: string) =>
     new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   function handleKeys(event: KeyboardEvent) {
-    if (!expanded && event.key === 'ArrowDown') {
+    if (!expanded && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
       event.preventDefault();
       expanded = true;
-      requestAnimationFrame(
-        () =>
-          root
-            .querySelector<HTMLButtonElement>('.snapshot-select-options button.active')
-            ?.focus() ??
-          root.querySelector<HTMLButtonElement>('.snapshot-select-options button')?.focus(),
-      );
+      requestAnimationFrame(() => {
+        if (!expanded) return;
+        (
+          root.querySelector<HTMLButtonElement>('.snapshot-select-options button.active') ??
+          root.querySelector<HTMLButtonElement>('.snapshot-select-options button')
+        )?.focus();
+      });
       return;
     }
     if (event.key === 'Escape' && expanded) {
+      event.preventDefault();
       expanded = false;
       root.querySelector('button')?.focus();
     }
@@ -44,7 +45,11 @@
           ? 0
           : event.key === 'End'
             ? options.length - 1
-            : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+            : index < 0
+              ? event.key === 'ArrowDown'
+                ? 0
+                : options.length - 1
+              : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
       options[next]?.focus();
     }
   }

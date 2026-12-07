@@ -1,29 +1,18 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findBrowserExecutable } from './browser-executable';
+import { cleanBrowserProfile, guardBrowserTest } from './browser-test-lifecycle.mjs';
 
-const PORT = 1422;
-const CDP_PORT = 9333;
-const SCREENSHOTS_DIR = join(process.cwd(), 'docs', 'screenshots');
+const screenshotsDir = process.env.SCREENSHOTS_DIR || join(import.meta.dir, '../docs/screenshots');
+const browserPath = findBrowserExecutable();
 
-mkdirSync(SCREENSHOTS_DIR, { recursive: true });
-
-// Check browser path
-const edgeCandidates = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-];
-const browserPath = edgeCandidates.find(existsSync);
-if (!browserPath) {
-  console.error('No suitable browser found for screenshot generation.');
-  process.exit(1);
-}
+mkdirSync(screenshotsDir, { recursive: true });
 
 // 1. Build frontend first to ensure latest styles/components are compiled
 console.log('Building frontend before generating screenshots...');
-const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: process.cwd() });
+const build = Bun.spawnSync(['bun', 'run', 'build'], { windowsHide: true });
 if (build.exitCode !== 0) {
   console.error('Frontend build failed');
   process.exit(1);
@@ -31,7 +20,8 @@ if (build.exitCode !== 0) {
 
 // 2. Start Bun static server
 const server = Bun.serve({
-  port: PORT,
+  hostname: '127.0.0.1',
+  port: 0,
   async fetch(req) {
     const url = new URL(req.url);
     let path = url.pathname;
@@ -45,7 +35,7 @@ const server = Bun.serve({
   },
 });
 
-console.log(`Static server running on http://127.0.0.1:${PORT}`);
+console.log(`Static server running on ${server.url}`);
 
 // Rich illustrative profile picture SVGs
 function createMargaretPortrait(): string {
@@ -640,7 +630,7 @@ const mockScriptData = JSON.stringify({
   contactHistory: mockContactHistory,
 });
 
-const injectionScript = `
+const injectionScript = (profile: string) => `
 window.__MOCK_DATA__ = ${mockScriptData};
 
 window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
@@ -684,7 +674,7 @@ window.__TAURI_INTERNALS__ = {
       }
       case 'contact_media': return [{ source_url: 'https://avatar/mh', status: 'retrieved', data_url: window.__MOCK_DATA__.avatars['people/margaret'], retrieved_at: '2026-09-29T08:01:00Z' }];
       case 'win_is_maximized': return false;
-      case 'get_storage_path': return 'C:\\\\Users\\\\Alex\\\\AppData\\\\Roaming\\\\ContactHistory\\\\accounts\\\\acc-demo';
+      case 'get_storage_path': return ${JSON.stringify(join(profile, 'ContactHistory/accounts/acc-demo'))};
       case 'plugin:event|listen': return 1;
       case 'plugin:event|unlisten': return null;
       default: return null;
@@ -739,22 +729,26 @@ class ChromeDevToolsClient {
 }
 
 async function run() {
-  const tempDir = join('C:\\Windows\\Temp', 'ch-screenshots-' + Date.now());
-  const browserProc: ChildProcess = spawn(browserPath!, [
+  await guardBrowserTest();
+  const tempDir = mkdtempSync(join(tmpdir(), 'ch-screenshots-'));
+  const browserProc = spawn(browserPath, [
     '--headless=new',
     '--disable-gpu',
-    `--remote-debugging-port=${CDP_PORT}`,
+    '--remote-debugging-port=0',
     `--user-data-dir=${tempDir}`,
     '--window-size=1200,820',
     '--force-device-scale-factor=1',
     'about:blank',
-  ]);
+  ], { windowsHide: true, stdio: 'ignore' });
 
   try {
-    await Bun.sleep(1500);
+    const portFile = join(tempDir, 'DevToolsActivePort');
+    for (let i = 0; i < 100 && !existsSync(portFile); i++) await Bun.sleep(100);
+    if (!existsSync(portFile)) throw new Error('Browser did not start');
+    const [debugPort] = (await Bun.file(portFile).text()).split(/\r?\n/);
 
     // Get Page-level CDP WebSocket URL
-    const targetRes = await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?about:blank`, {
+    const targetRes = await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, {
       method: 'PUT',
     });
     const target = await targetRes.json();
@@ -769,7 +763,7 @@ async function run() {
 
     // Add script on new document
     await cdp.call('Page.addScriptToEvaluateOnNewDocument', {
-      source: injectionScript,
+      source: injectionScript(tempDir),
     });
 
     console.log('Browser ready. Capturing screenshots...');
@@ -778,13 +772,13 @@ async function run() {
       await Bun.sleep(600);
       const res = await cdp.call('Page.captureScreenshot', { format: 'png' });
       const buffer = Buffer.from(res.data, 'base64');
-      const targetPath = join(SCREENSHOTS_DIR, fileName);
+      const targetPath = join(screenshotsDir, fileName);
       writeFileSync(targetPath, buffer);
       console.log(`Saved screenshot: ${fileName} (${(buffer.length / 1024).toFixed(1)} KB)`);
     }
 
     // 1. Contacts Table View (Light Theme)
-    await cdp.call('Page.navigate', { url: `http://127.0.0.1:${PORT}` });
+    await cdp.call('Page.navigate', { url: server.url.href });
     await Bun.sleep(2000);
     await cdp.eval(`
       localStorage.setItem('contact-history-preferences', JSON.stringify({ theme: 'light', density: 'comfortable' }));
@@ -826,7 +820,9 @@ async function run() {
 
     // Return to Contacts View
     await cdp.eval(`
-      const contactsLink = Array.from(document.querySelectorAll('.sidebar-nav-item, button')).find(el => el.textContent.includes('Contacts'));
+      const contactsLink = Array.from(document.querySelectorAll('.nav-item')).find(
+        el => el.querySelector('.nav-label')?.textContent.trim() === 'Contacts'
+      );
       if (contactsLink) contactsLink.click();
     `);
     await Bun.sleep(500);
@@ -872,10 +868,11 @@ async function run() {
     await capture('06-contacts-table-dark.png');
 
     cdp.close();
-    console.log('\nAll updated screenshots captured successfully in docs/screenshots/!');
+    console.log(`\nScreenshots saved to ${screenshotsDir}`);
   } finally {
     browserProc.kill();
     server.stop();
+    await cleanBrowserProfile(tempDir);
   }
 }
 

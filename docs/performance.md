@@ -80,6 +80,12 @@ before and after. Release-build backend timings have not been measured.
   `PERF_MAX_ACTION_MS` to impose a local action-time budget, and `PERF_SIZES` to
   choose comma-separated contact counts. `PERF_OUTPUT` selects the JSON report;
   its default is `.smoke/performance.json`. `PERF_SCREENSHOT=1` saves screenshots.
+
+The performance benchmark, history smoke checks, and screenshot generator discover
+Edge or Chrome from the Windows installation directories and PATH. Set
+`BROWSER_EXECUTABLE` for a custom Chromium installation. Native performance runs
+accept `PERF_NATIVE_EXECUTABLE` for a custom build location. The screenshot
+generator accepts `SCREENSHOTS_DIR` to save images outside the repository.
 - `bun run perf:rust`: runs the opt-in temporary-archive scalability benchmark.
   It never reads the user's APPDATA archive.
 

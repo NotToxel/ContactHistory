@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadingSkeleton from '../../lib/LoadingSkeleton.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import type * as Leaflet from 'leaflet';
   import type { AppModel } from '../model.svelte';
@@ -8,7 +9,6 @@
   import MapLabelActions from '../../lib/MapLabelActions.svelte';
   import MapSearchOptions from '../../lib/MapSearchOptions.svelte';
   import GoogleContactMap from '../../lib/GoogleContactMap.svelte';
-  import { animateMapMovement } from '../../lib/map-movement-replay';
   import {
     contactMarkerContent,
     groupMarkerContent,
@@ -18,8 +18,8 @@
     mapInitials as initials,
     markerVisualMatches,
   } from '../../lib/map-marker-content';
-  import { cacheGooglePin, googlePinLifetime, loadGooglePins } from '../../lib/google-pin-cache';
   import { geocodeGoogleAddress, type GoogleMapController } from '../../lib/google-maps';
+  import { cacheGooglePin, googlePinLifetime, loadGooglePins } from '../../lib/google-pin-cache';
   import mapTilerLogoDark from '../../assets/maptiler-white.png';
   import mapTilerLogoLight from '../../assets/maptiler-dark.png';
   import { api, type Capture, type GroupRow } from '../../lib/ipc';
@@ -30,8 +30,7 @@
     isSameLocationGroup,
     type GroupStyle,
     filterMapAddresses,
-    movementTrails,
-    addressMovements,
+    contactAddressMovements,
     movementPath,
     validCoordinates,
     distanceKm,
@@ -41,6 +40,7 @@
     mapTilerTiles,
     automaticLocation,
     assignLabelColours,
+    labelPaletteVersion,
     addressKindLabel,
     addressSearchSourceLabel,
     geoapifyEndpoint,
@@ -50,7 +50,6 @@
     type MapAddress,
     type MapLocation,
     type AddressObservation,
-    type AddressMovement,
   } from '../../lib/contact-map';
   import 'leaflet/dist/leaflet.css';
   import 'leaflet.markercluster/dist/MarkerCluster.css';
@@ -71,9 +70,9 @@
   let snapshots = $state<Capture[]>([]);
   let sequence = $state<number | null>(null);
   let rows = $state<MapAddress[]>([]);
-  let previous = $state<MapAddress[]>([]);
   let groups = $state<GroupRow[]>([]);
   let loading = $state(false);
+  let snapshotsLoading = $state(false);
   let error = $state('');
   let query = $state('');
   let filtersOpen = $state(false);
@@ -145,8 +144,6 @@
   let markerStyle = $state<'faces' | 'names' | 'pins'>('faces');
   let groupStyle = $state<GroupStyle>('combined');
   let clustered = $state(true);
-  let showTrails = $state(false);
-  let showDirection = $state(false);
   let showNames = $state(false);
   let online = $state(false);
   const googleActive = $derived(provider === 'google' && online);
@@ -213,7 +210,6 @@
     draftPoint = null;
     placementSaved = false;
     locationError = '';
-    playing = false;
     placing = true;
   }
   function cancelPlacement() {
@@ -240,14 +236,6 @@
       placeButton?.focus();
     }
   }
-  let playing = $state(false);
-  let changesOnly = $state(false);
-  let changesOpen = $state(false);
-  let changesToggle = $state<HTMLButtonElement>();
-  let contactBack = $state<HTMLButtonElement>();
-  let replayRequest = $state.raw<{ move: AddressMovement; snapshot: number | null } | null>(null);
-  let loadedSequence = $state<number | null>(null);
-  let speed = $state(1800);
   let limit = $state(80);
   let history = $state<AddressObservation[]>([]);
   let historyLoading = $state(false);
@@ -281,32 +269,13 @@
   );
   // Viewport and list sorting must not rebuild the map's marker/cluster layers.
   const scopedRows = $derived(
-    proximity && radiusKm > 0
+    locationFilter !== 'unresolved' && proximity && radiusKm > 0
       ? filtered.filter((row) => row.location && distanceKm(proximity!, row.location) <= radiusKm)
       : filtered,
   );
-  const stepChanges = $derived(
-    addressMovements(previous.map(mappedAddress), mappedRows).filter((move) =>
-      scopedRows.some((row) => rowId(row) === rowId(move.after)),
-    ),
-  );
-  const movedPeople = $derived(new Set(stepChanges.map((move) => move.after.resource_name)));
-  const replay = $derived(
-    replayRequest &&
-      replayRequest.snapshot === sequence &&
-      !placing &&
-      !playing &&
-      selected === rowId(replayRequest.move.after) &&
-      stepChanges.some((move) => rowId(move.after) === selected)
-      ? replayRequest
-      : null,
-  );
-  const mapRows = $derived(
-    changesOnly ? scopedRows.filter((row) => movedPeople.has(row.resource_name)) : scopedRows,
-  );
   const visible = $derived.by(() => {
-    let items = mapRows;
-    if (inView && viewBounds) {
+    let items = scopedRows;
+    if (locationFilter !== 'unresolved' && inView && viewBounds) {
       const bounds = viewBounds;
       items = items.filter((row) => {
         if (!row.location) return false;
@@ -337,8 +306,21 @@
         a.display_name.localeCompare(b.display_name),
     );
   });
-  const located = $derived(mapRows.filter((r) => r.location));
+  const located = $derived(scopedRows.filter((r) => r.location));
   const active = $derived(mappedRows.find((r) => rowId(r) === selected));
+  const showingHistory = $derived(sideTab === 'contacts' && detailTab === 'history' && !!active);
+  const movements = $derived(
+    showingHistory && active
+      ? contactAddressMovements(
+          history.map((observation) => ({
+            ...observation,
+            addresses: observation.addresses.map(mappedAddress),
+          })),
+          active,
+          sequence ?? 0,
+        )
+      : [],
+  );
   function visibleGroupMembers(members: MapAddress[]) {
     const ids = new Set(members.map(rowId));
     return located.filter((row) => ids.has(rowId(row)));
@@ -356,30 +338,16 @@
         : '',
   );
   const listed = $derived(
-    clusterRows
+    clusterRows && locationFilter !== 'unresolved'
       ? visible.filter((row) => clusterRows!.some((member) => rowId(member) === rowId(row)))
       : visible,
   );
-  const index = $derived(snapshots.findIndex((s) => s.sequence === sequence));
   const listedLocated = $derived(listed.filter((row) => row.location).length);
   const listedUnresolved = $derived(listed.length - listedLocated);
   const capture = $derived(snapshots.find((s) => s.sequence === sequence));
   const types = $derived([
     ...new Set(['home', 'work', 'other', ...rows.map((r) => r.address_type)]),
   ]);
-  const movements = $derived(
-    selected && (!active || !mapRows.some((row) => rowId(row) === selected))
-      ? []
-      : changesOnly || playing
-        ? stepChanges
-        : movementTrails(
-            previous.map(mappedAddress),
-            mappedRows,
-            history.map((item) => ({ ...item, addresses: item.addresses.map(mappedAddress) })),
-            active,
-            sequence ?? 0,
-          ).filter((move) => !!selected || mapRows.some((row) => rowId(row) === rowId(move.after))),
-  );
   const groupOptions = $derived(
     groups
       .filter(
@@ -472,7 +440,6 @@
     const update = (items: MapAddress[]) =>
       items.map((item) => (item.address_key === addressKey ? { ...item, location } : item));
     rows = update(rows);
-    previous = update(previous);
     history = history.map((item) => ({ ...item, addresses: update(item.addresses) }));
   }
   async function resolveAddress(
@@ -783,22 +750,19 @@
     const account = app.selected?.id;
     const current = app.capture?.sequence;
     snapshotRetry;
-    // Newly captured/deleted snapshots refresh the independent map timeline.
+    // Newly captured or deleted snapshots refresh the map's capture picker.
     const snapshotSignature = app.captures.map((c) => c.sequence).join(',');
     snapshotSignature;
     if (!account) return;
     const request = ++accountRequest;
     loadRequest++;
     locationRequest++;
-    playing = false;
     rows = [];
-    previous = [];
-    loadedSequence = null;
-    changesOnly = false;
     groups = [];
     history = [];
     selected = '';
     snapshots = [];
+    snapshotsLoading = true;
     sequence = null;
     followResource = '';
     followType = '';
@@ -821,8 +785,6 @@
       googleMapId = '';
       googleLocations = loadGooglePins(account);
       savedLocations = {};
-      showTrails = false;
-      showDirection = false;
       geoapifyKey = '';
       lookupCountry = '';
       showProviderLogo = true;
@@ -869,7 +831,9 @@
           ) as [string, string][],
         );
         autoColors = Object.fromEntries(
-          Object.entries(saved.autoColors ?? {}).filter(
+          Object.entries(
+            saved.labelPaletteVersion === labelPaletteVersion ? (saved.autoColors ?? {}) : {},
+          ).filter(
             ([, value]) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value),
           ),
         ) as Record<string, string>;
@@ -892,14 +856,16 @@
       .then((items) => {
         if (request !== accountRequest) return;
         snapshots = items;
+        snapshotsLoading = false;
         sequence = items.some((c) => c.sequence === current)
           ? current!
           : (items.at(-1)?.sequence ?? null);
         if (!sequence) loading = false;
       })
-      .catch((e) => {
+      .catch(() => {
         if (request === accountRequest) {
-          error = String(e);
+          error = 'Could not load map snapshots for this account.';
+          snapshotsLoading = false;
           loading = false;
         }
       });
@@ -912,17 +878,13 @@
     const request = ++loadRequest;
     loading = true;
     error = '';
-    const prior = untrack(() => snapshots[snapshots.findIndex((s) => s.sequence === target) - 1]);
     Promise.all([
       mapApi.snapshot(account, target),
-      prior ? mapApi.snapshot(account, prior.sequence) : Promise.resolve([]),
       api.groups(account, target),
     ])
-      .then(([items, old, labels]) => {
+      .then(([items, labels]) => {
         if (request !== loadRequest) return;
         rows = items;
-        previous = old;
-        loadedSequence = target;
         groups = labels;
         autoColors = assignLabelColours(
           [...labels]
@@ -940,17 +902,16 @@
         clusterRows = null;
         closeGroupPopup();
         remember();
-        if (followResource && !untrack(() => changesOnly)) {
+        if (followResource) {
           const matches = items.filter(
             (r) => r.resource_name === followResource && r.address_type === followType,
           );
           if (matches.length === 1) selected = rowId(matches[0]);
         }
       })
-      .catch((e) => {
+      .catch(() => {
         if (request === loadRequest) {
-          error = `Could not load this snapshot: ${String(e)}`;
-          playing = false;
+          error = 'Could not load addresses for this snapshot.';
         }
       })
       .finally(() => {
@@ -1033,7 +994,7 @@
       mappedRows,
       new Set([...Object.keys(resolutions), ...manualAddresses]),
     );
-    if (!account || !enabled || loading || resolveError || !pending.length) return;
+    if (!account || !enabled || loading || error || resolveError || !pending.length) return;
     const row = pending[0];
     let cancelled = false;
     resolving = row.address_key;
@@ -1081,8 +1042,8 @@
       .then((items) => {
         if (!cancelled) history = items;
       })
-      .catch((e) => {
-        if (!cancelled) historyError = String(e);
+      .catch(() => {
+        if (!cancelled) historyError = 'Could not load this contact’s address history.';
       })
       .finally(() => {
         if (!cancelled) historyLoading = false;
@@ -1099,17 +1060,6 @@
     selectedGroups;
     ungrouped;
     limit = 80;
-  });
-  $effect(() => {
-    if (!playing || loading) return;
-    if (index >= snapshots.length - 1) {
-      playing = false;
-      return;
-    }
-    const timer = setTimeout(() => {
-      sequence = snapshots[index + 1].sequence;
-    }, speed);
-    return () => clearTimeout(timer);
   });
   $effect(() => {
     const enabled = online && provider !== 'google';
@@ -1129,7 +1079,7 @@
         )
           throw new Error('Use an HTTPS tile URL containing {z}, {x}, and {y}.');
         world?.addTo(map);
-        tiles = L.tileLayer(url, {
+        const layer = L.tileLayer(url, {
           maxZoom: 19,
           detectRetina: true,
           attribution:
@@ -1138,16 +1088,29 @@
               : textNode(credit).outerHTML) +
             ' · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>',
           crossOrigin: false,
-        }).addTo(map);
-        tiles.on('tileerror', () => {
-          tileError = true;
         });
-        tiles.on('load', () => {
+        let timeout: number | undefined;
+        layer.on('loading', () => {
+          window.clearTimeout(timeout);
+          tileError = false;
+          timeout = window.setTimeout(() => {
+            layer.remove();
+            if (map) world?.addTo(map);
+            tileError = true;
+          }, 12000);
+        });
+        layer.on('remove', () => window.clearTimeout(timeout));
+        layer.on('tileerror', () => {
+          tileError = true;
+          if (map) world?.addTo(map);
+        });
+        layer.on('load', () => {
+          window.clearTimeout(timeout);
           if (!tileError) world?.remove();
         });
-      } catch (e) {
-        error = String(e);
-        online = false;
+        tiles = layer.addTo(map);
+      } catch {
+        tileError = true;
         world?.addTo(map);
       }
     } else {
@@ -1279,14 +1242,13 @@
     autoColors;
     if (!ready || !map || googleActive || !point || !members.length) return;
     const content = untrack(() =>
-      groupPopupContent(members, color, choose, openPreviewGroup, closeGroupPopup),
+      groupPopupContent(members, color, choose, openPreviewGroup, closeGroupPopup, host.clientWidth),
     );
     const popup = L.popup({
       className: 'map-group-leaflet-popup',
       closeButton: false,
       closeOnClick: false,
-      maxWidth: 256,
-      minWidth: 180,
+      maxWidth: 340,
       offset: [0, -30],
       autoPanPadding: [16, 16],
     })
@@ -1305,19 +1267,14 @@
   });
   $effect(() => {
     const chosen = selected;
-    const showMoves = showTrails || changesOnly || playing;
-    const moved = movedPeople;
     markerRevision;
     for (const [id, { marker, element }] of contactMarkers) {
       element.classList.toggle('chosen', id === chosen);
-      element.classList.toggle('moved', showMoves && moved.has(marker.contactRow.resource_name));
       marker.setZIndexOffset(id === chosen ? 1000 : 0);
     }
   });
   $effect(() => {
     const changes = movements;
-    const show = !replay && (showTrails || changesOnly || playing);
-    const direction = showDirection || changesOnly || playing;
     colors;
     autoColors;
     if (!ready || !trails || googleActive) return;
@@ -1326,7 +1283,7 @@
       const draw = (a: MapAddress, b: MapAddress) => {
         const path = movementPath({ before: a, after: b });
         if (!path) return;
-        const points = path as [number, number][];
+        const points = path;
         const description = `${b.display_name} · From: ${a.address} · To: ${b.address}`;
         L.polyline(points, {
           className: 'map-movement-line',
@@ -1345,75 +1302,31 @@
         })
           .bindTooltip(textNode(description))
           .addTo(trails!);
-        if (direction) {
-          const start = map!.project(points[0]),
-            end = map!.project(points[1]);
-          const angle = (Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI;
-          const arrow = document.createElement('div');
-          arrow.className = 'map-movement-arrow';
-          arrow.style.color = color(b);
-          arrow.style.transform = `rotate(${angle}deg)`;
-          arrow.innerHTML =
-            '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 3L15 10L4 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-          L.marker(map!.unproject(start.add(end).divideBy(2)), {
-            icon: L.divIcon({
-              html: arrow,
-              className: 'map-movement-icon',
-              iconSize: [20, 20],
-              iconAnchor: [10, 10],
-            }),
-            keyboard: false,
-          })
-            .bindTooltip(textNode(description))
-            .addTo(trails!);
-        }
+        const start = map!.project(points[0]),
+          end = map!.project(points[1]);
+        const angle = (Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI;
+        const arrow = document.createElement('div');
+        arrow.className = 'map-movement-arrow';
+        arrow.style.color = color(b);
+        arrow.style.transform = `rotate(${angle}deg)`;
+        arrow.innerHTML =
+          '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 3L15 10L4 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        L.marker(map!.unproject(start.add(end).divideBy(2)), {
+          icon: L.divIcon({
+            html: arrow,
+            className: 'map-movement-icon',
+            iconSize: [20, 20],
+            iconAnchor: [10, 10],
+          }),
+          keyboard: false,
+        })
+          .bindTooltip(textNode(description))
+          .addTo(trails!);
       };
-      if (show) for (const move of changes) draw(move.before, move.after);
+      for (const move of changes) draw(move.before, move.after);
     });
     return () => trails?.clearLayers();
   });
-  $effect(() => {
-    const move = replay?.move;
-    if (!ready || !map || googleActive || !move) return;
-    const path = movementPath(move);
-    if (!path) return;
-    const layer = L.layerGroup().addTo(map);
-    const stroke = 'var(--google-blue)';
-    const route = L.polyline([path[0]], {
-      className: 'map-move-replay-route',
-      color: stroke,
-      weight: 4,
-      interactive: false,
-    }).addTo(layer);
-    L.circleMarker(path[0], {
-      className: 'map-move-replay-origin',
-      radius: 6,
-      color: stroke,
-      fillColor: 'var(--google-surface)',
-      fillOpacity: 1,
-      interactive: false,
-    }).addTo(layer);
-    const dot = L.marker(path[0], {
-      icon: L.divIcon({ className: 'map-move-replay-dot', iconSize: [14, 14], iconAnchor: [7, 7] }),
-      interactive: false,
-      keyboard: false,
-      zIndexOffset: 1500,
-    }).addTo(layer);
-    const stop = animateMapMovement(path, (point, finished) => {
-      route.setLatLngs([path[0], point]);
-      if (finished) {
-        route.getElement()?.classList.add('is-complete');
-        layer.removeLayer(dot);
-      } else {
-        dot.setLatLng(point);
-      }
-    });
-    return () => {
-      stop?.();
-      layer.remove();
-    };
-  });
-
   $effect(() => {
     const data = located,
       controller = googleController;
@@ -1426,23 +1339,14 @@
   $effect(() => {
     const changes = movements;
     const chosen = active;
-    const show = showTrails;
     ready;
     googleController;
-    if (show && !replay && chosen && changes.length)
+    if (chosen && changes.length)
       untrack(() => fitRows([chosen, ...changes.flatMap((move) => [move.before, move.after])]));
   });
 
-  $effect(() => {
-    const changes = stepChanges;
-    ready;
-    googleController;
-    if (changesOnly && loadedSequence === sequence && changes.length)
-      untrack(() => fitRows(changes.flatMap((move) => [move.before, move.after])));
-  });
-
   function fitAll() {
-    fitRows(changesOnly ? stepChanges.flatMap((move) => [move.before, move.after]) : located);
+    fitRows(located);
   }
   function fitRows(items: MapAddress[]) {
     const points = items.filter((row) => row.location);
@@ -1485,18 +1389,16 @@
     fitNext = false;
     fitRows(mappedRows.filter((row) => row.groups.includes(id)));
   }
-  function choose(row: MapAddress, focusMap = true) {
+  function choose(row: MapAddress) {
     if (placing) {
       if (row.location) previewPoint(row.location);
       return;
     }
     closeGroupPopup();
-    replayRequest = null;
     sideTab = 'contacts';
     selected = rowId(row);
     followResource = row.resource_name;
     followType = row.address_type;
-    if (!focusMap) return;
     if (googleActive) {
       googleController?.focus(row);
       return;
@@ -1505,24 +1407,6 @@
       map?.setView([row.location.latitude, row.location.longitude], Math.max(map.getZoom(), 10), {
         animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       });
-  }
-  function replayMove(move: AddressMovement) {
-    playing = false;
-    changesOpen = false;
-    filtersOpen = false;
-    const path = movementPath(move);
-    choose(move.after, !path);
-    void tick().then(() => contactBack?.focus({ preventScroll: true }));
-    if (!path) return;
-    fitRows(
-      googleActive
-        ? [move.before, move.after]
-        : [
-            move.before,
-            { ...move.after, location: { ...move.after.location!, longitude: path[1][1] } },
-          ],
-    );
-    replayRequest = { move, snapshot: sequence };
   }
   function closeGroupPopup() {
     groupPreview = null;
@@ -1570,6 +1454,14 @@
     favorites = false;
     withNotes = false;
     inView = false;
+  }
+  function showUnlocated() {
+    resetFilters();
+    selected = '';
+    followResource = '';
+    limit = 80;
+    locationFilter = 'unresolved';
+    sideTab = 'contacts';
   }
   function providerChanged() {
     if (provider !== 'google' && geocoder === 'google')
@@ -1625,6 +1517,7 @@
             mapDetail,
             showScale,
             autoColors,
+            labelPaletteVersion,
             geocoder,
             geoapifyKey,
             lookupCountry,
@@ -1705,19 +1598,9 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (event.key === 'Escape') {
-      if (placing) {
-        event.preventDefault();
-        cancelPlacement();
-      } else if (
-        changesOpen &&
-        event.target instanceof Element &&
-        event.target.closest('.map-changes')
-      ) {
-        event.preventDefault();
-        changesOpen = false;
-        changesToggle?.focus();
-      }
+    if (event.key === 'Escape' && placing) {
+      event.preventDefault();
+      cancelPlacement();
     }
   }}
 />
@@ -1729,11 +1612,32 @@
       <p>Explore the places in your address book.</p>
     </div>
     <div class="map-heading-actions">
+      {#if snapshotsLoading}
+        <div class="map-snapshot-skeleton">
+          <LoadingSkeleton variant="control" label="Loading map snapshots" />
+        </div>
+      {:else}
+      <MapSelect
+        label="Map snapshot"
+        value={sequence ?? ''}
+        options={snapshots.map((snap) => ({
+          value: snap.sequence,
+          label: `#${snap.sequence} · ${date(snap.committed_at)}`,
+        }))}
+        onchange={(value) => (sequence = Number(value))}
+      />
+      {/if}
       <button class="secondary-btn" onclick={fitAll} disabled={!located.length}
-        ><span class="material-symbols-outlined" aria-hidden="true">fit_screen</span>{changesOnly
-          ? 'Fit moves'
-          : 'Fit everyone'}</button
+        ><span class="material-symbols-outlined" aria-hidden="true">fit_screen</span>Fit everyone</button
       >
+      {#if unresolved.length}
+        <button
+          class="secondary-btn"
+          title="Show all addresses awaiting location in this snapshot"
+          onclick={showUnlocated}
+          >{unresolved.length} awaiting location</button
+        >
+      {/if}
       <button
         class="secondary-btn"
         aria-pressed={online}
@@ -2010,6 +1914,9 @@
             />
           </div>
           <div class="map-label-list">
+            {#if loading}
+              <LoadingSkeleton variant="labels" label="Loading map labels" rows={6} />
+            {:else}
             {#each searchedGroups as group}
               <div
                 class="map-label-option"
@@ -2069,6 +1976,7 @@
                   {labelQuery ? 'No labels match your search.' : 'No labels on these contacts.'}
                 </p>
               </div>{/each}
+            {/if}
           </div>
           <p class="map-panel-footnote">
             Colours are assigned across your labels. Select a colour dot to change it.
@@ -2180,23 +2088,16 @@
               <MapToggle label="Group nearby contacts" bind:checked={clustered} /><MapToggle
                 label="Always show names"
                 bind:checked={showNames}
-              /><MapToggle label="Show address-change trails" bind:checked={showTrails} />
-              <MapToggle
-                label="Show movement direction"
-                bind:checked={showDirection}
-                disabled={!showTrails}
               />
-              <p class="map-help">
-                Trails connect recorded address changes. Select a contact to see its history up to
-                this capture. Arrows point from the earlier address to the later one; hover a
-                trail’s start for From and To addresses.
-              </p>
               <MapToggle label="Show distance scale" bind:checked={showScale} onchange={remember} />
               <button
                 class="secondary-btn"
                 onclick={() => {
-                  colors = {};
-                  autoColors = assignLabelColours(groupOptions.map((group) => group.resource_name));
+                  autoColors = assignLabelColours(
+                    groupOptions.map((group) => group.resource_name),
+                    {},
+                    colors,
+                  );
                   remember();
                 }}>Reassign distinct label colours</button
               >
@@ -2522,12 +2423,11 @@
               </div>
             </section>
           </div>
-        {:else if active}
+        {:else if active && !loading}
           {#key `${provider}:${googleActive}:${selected}`}
             <section class="map-person-panel" aria-label={`${active.display_name} address details`}>
               <button
                 class="map-back-button"
-                bind:this={contactBack}
                 aria-label="Close map contact"
                 onclick={() => {
                   selected = '';
@@ -2538,19 +2438,30 @@
                 contacts</button
               >
               <header>
+                <span class="map-list-avatar" aria-hidden="true">
+                  {initials(active.display_name)}
+                  {#if active.avatar}
+                    <img src={active.avatar} alt="" onerror={(event) => event.currentTarget.remove()} />
+                  {/if}
+                </span>
                 <div>
                   <h2>{active.display_name}</h2>
-                  <p>
-                    {addressKindLabel(active.address_type)} address · {capture
-                      ? date(capture.committed_at)
-                      : ''}
-                  </p>
+                  {#if capture}<p>Snapshot #{capture.sequence} · {date(capture.committed_at)}</p>{/if}
                 </div>
               </header>
-              <p class="map-selected-address">{active.address}</p>
+              <section class="map-selected-address" aria-label="Archived address">
+                <span class="map-address-icon material-symbols-outlined" aria-hidden="true">location_on</span>
+                <div>
+                  <h3>{addressKindLabel(active.address_type)} address</h3>
+                  <p>{active.address}</p>
+                  <span class="map-location-status" class:located={!!active.location}>
+                    {active.location ? 'On the map' : 'Awaiting location'}
+                  </span>
+                </div>
+              </section>
               <div class="map-person-actions">
-                <button class="secondary-btn" onclick={() => openContact(active)}
-                  >Open contact</button
+                <button class="secondary-btn map-open-contact" onclick={() => openContact(active)}
+                  ><span class="material-symbols-outlined" aria-hidden="true">person</span>Open contact</button
                 ><button
                   class="secondary-btn"
                   onclick={() =>
@@ -2598,7 +2509,7 @@
                     <label class="map-address-query"
                       >Search for this address<textarea
                         aria-label="Address to locate"
-                        rows="5"
+                        rows="3"
                         bind:value={lookupText}></textarea></label
                     >
                     <button
@@ -2717,28 +2628,43 @@
                   </div>
                 {:else if detailTab === 'history'}
                   <div class="map-history-list">
-                    <p class="map-help">
-                      Address observations through time. Select a date to open its snapshot.
-                    </p>
-                    {#if historyLoading}<p class="map-help">
-                        Loading address history…
-                      </p>{/if}{#if historyError}<p class="map-error" role="alert">
+                    {#if historyLoading}
+                      <LoadingSkeleton label="Loading address history" rows={3} />
+                    {:else if historyError}<p class="map-error" role="alert">
                         {historyError}<button
                           class="secondary-btn"
                           onclick={() => {
                             historyRetry++;
                           }}>Retry</button
                         >
-                      </p>{/if}
+                      </p>{:else}
+                      <div class="map-history-heading">
+                        <h3>{addressKindLabel(active.address_type)} address changes</h3>
+                      </div>
+                      {#each [...movements].reverse() as move (move.sequence)}
+                        {@const hasPath = !!movementPath(move)}
+                        <div class="map-history-move">
+                          <div class="map-history-move-header">
+                            <strong>{date(move.committed_at)}</strong>
+                            {#if !hasPath}
+                              <span class="map-help">{move.before.location && move.after.location ? 'Same map pin' : 'Locations needed'}</span>
+                            {/if}
+                          </div>
+                          <dl class="map-history-addresses">
+                            <dt>From</dt><dd>{move.before.address}</dd>
+                            <dt>To</dt><dd>{move.after.address}</dd>
+                          </dl>
+                        </div>
+                      {:else}<p class="map-help">No recorded changes for this address.</p>{/each}
+                    {/if}
+                    {#if activeHistory.length}<h3>Recorded addresses</h3>{/if}
                     {#each [...activeHistory].reverse() as observation}<div
                         class="map-history-entry"
                       >
                         <button
                           class="text-btn"
-                          onclick={() => {
-                            playing = false;
-                            sequence = observation.sequence;
-                          }}>{date(observation.committed_at)} · #{observation.sequence}</button
+                          onclick={() => (sequence = observation.sequence)}
+                          >{date(observation.committed_at)} · #{observation.sequence}</button
                         >{#each observation.addresses as address}<p>
                             <strong>{addressKindLabel(address.address_type)}</strong>
                             {address.address}
@@ -2759,12 +2685,12 @@
                   ? isSameAddressGroup(clusterRows)
                     ? 'Contacts at this address'
                     : 'Contacts at this location'
-                  : changesOnly
-                    ? 'People who moved'
-                    : 'Contacts'}
+                  : 'Contacts'}
               </h2>
               <p>
-                {#if clusterRows}
+                {#if loading}
+                  Snapshot addresses
+                {:else if clusterRows}
                   {new Set(listed.map((row) => row.resource_name)).size} contacts
                   {isSameAddressGroup(clusterRows) ? 'share this address' : 'at this location'}
                 {:else}
@@ -2784,8 +2710,8 @@
                 }}>Show all contacts</button
               >{/if}
           </div>
-          <div class="map-result-summary" aria-live="polite">
-            {#if loading}Loading snapshot…{:else if resolving}Locating addresses… <button
+          {#if !loading}<div class="map-result-summary" aria-live="polite">
+            {#if resolving}Locating addresses… <button
                 class="text-btn"
                 onclick={() => {
                   automatic = false;
@@ -2797,23 +2723,41 @@
                 : 'addresses awaiting location'}{:else}{listed.length
                 ? 'All shown addresses have locations'
                 : 'No addresses to display'}{/if}
-          </div>
+          </div>{/if}
+          {#if !loading && locationFilter === 'unresolved' && listedUnresolved}
+            <p class="map-help">
+              {#if !online}
+                Online lookup is off. Turn it on in Map settings to search for addresses.
+              {:else if geocoder === 'photon'}
+                Photon requires manual search. Choose an address below to search or place its pin.
+              {:else if !lookupReady}
+                Configure {searchProviderLabel} in Map settings to look up addresses.
+              {:else if !automatic}
+                Automatic lookup is off. Enable it in Map settings or choose an address to search.
+              {:else if !resolveError}
+                Choose an address to review matches, refine the search or place a pin.
+              {/if}
+            </p>
+          {/if}
           <div class="map-address-list">
-            {#if !loading && !listed.length}<div class="map-list-empty">
+            {#if loading}
+              <LoadingSkeleton label="Loading recorded addresses" rows={7} />
+            {:else}
+            {#if !listed.length}<div class="map-list-empty">
                 <span class="material-symbols-outlined" aria-hidden="true">person_search</span>
                 <h2>
-                  {changesOnly
-                    ? 'No people moved in this capture'
+                  {locationFilter === 'unresolved' && !unresolved.length
+                    ? 'No addresses awaiting location'
                     : rows.length
-                      ? 'No contacts match these filters'
-                      : 'No postal addresses in this snapshot'}
+                    ? 'No contacts match these filters'
+                    : 'No postal addresses in this snapshot'}
                 </h2>
                 <p>
-                  {changesOnly
-                    ? 'Use the timeline to explore address changes, or browse all contacts.'
+                  {locationFilter === 'unresolved' && !unresolved.length
+                    ? 'Every postal address in this snapshot has a location.'
                     : rows.length
-                      ? 'Clear your filters or choose different labels to see more contacts.'
-                      : 'Choose another snapshot to explore earlier addresses.'}
+                    ? 'Clear your filters or choose different labels to see more contacts.'
+                    : 'Choose another snapshot to explore earlier addresses.'}
                 </p>
                 {#if filterCount}<button class="secondary-btn" onclick={resetFilters}
                     >Clear filters</button
@@ -2826,19 +2770,27 @@
                   >{#if row.avatar}<img src={row.avatar} alt="" />{:else}{initials(
                       row.display_name,
                     )}{/if}</span
-                ><span
-                  ><strong>{row.display_name}</strong><span class="map-address-kind"
-                    >{addressKindLabel(row.address_type)} · {row.location
-                      ? 'On the map'
-                      : resolving === row.address_key
-                        ? 'Locating…'
-                        : row.address_key in resolutions
-                          ? resolutions[row.address_key].length
-                            ? 'Review matches'
-                            : 'No address match'
-                          : 'Awaiting lookup'}</span
-                  ><span class="map-address-text">{row.address}</span></span
-                >{#if proximity && row.location}<span class="map-distance"
+                ><span class="map-address-copy">
+                  <strong>{row.display_name}</strong>
+                  <span class="map-address-line">
+                    <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+                    <span class="map-address-text">{row.address}</span>
+                  </span>
+                  <span class="map-address-meta">
+                    <span class="map-address-kind">{addressKindLabel(row.address_type)}</span>
+                    <span class="map-location-status" class:located={!!row.location}>
+                      {row.location
+                        ? 'On the map'
+                        : resolving === row.address_key
+                          ? 'Locating…'
+                          : row.address_key in resolutions
+                            ? resolutions[row.address_key].length
+                              ? 'Review matches'
+                              : 'No address match'
+                            : 'Awaiting lookup'}
+                    </span>
+                  </span>
+                </span>{#if proximity && row.location}<span class="map-distance"
                     >{distanceKm(proximity, row.location).toFixed(1)} km</span
                   >{/if}</button
               >{/each}
@@ -2848,6 +2800,7 @@
                   limit += 80;
                 }}>Show more contacts</button
               >{/if}
+            {/if}
           </div>
         {/if}
       </div>
@@ -2868,16 +2821,12 @@
           rows={placing ? [] : located}
           {placing}
           previewPoint={draftPoint}
-          movements={replay ? [] : movements}
-          {replay}
+          {movements}
           {selected}
           {markerStyle}
           {groupStyle}
           {clustered}
           {showNames}
-          showTrails={showTrails || changesOnly || playing}
-          showDirection={showDirection || changesOnly || playing}
-          movedResources={showTrails || changesOnly || playing ? [...movedPeople] : []}
           {showScale}
           colour={color}
           colours={{ ...autoColors, ...colors }}
@@ -2901,6 +2850,10 @@
             };
           }}
           onexternal={external}
+          onoffline={() => {
+            online = false;
+            remember();
+          }}
         />
         {#if located.some((row) => row.location?.source.startsWith('Geoapify'))}<button
             class="map-google-data-credit"
@@ -2950,7 +2903,9 @@
               >{/if}
           </div>{/if}
       {/if}
-      {#if !ready}<div class="map-stage-message">Opening the map…</div>{/if}
+      {#if !ready && !googleActive}
+        <div class="map-stage-loading"><LoadingSkeleton variant="map" label="Opening the map…" /></div>
+      {/if}
       {#if ready && !online}<div class="map-offline-note">
           Offline outline<button
             class="text-btn"
@@ -2962,7 +2917,7 @@
           >
         </div>{/if}
       {#if tileError}<div class="map-offline-note" role="status">
-          Street tiles unavailable.<button
+          Street tiles unavailable. Check your internet connection.<button
             class="text-btn"
             onclick={() => {
               online = false;
@@ -2991,159 +2946,9 @@
             <button class="secondary-btn" disabled={locating} onclick={cancelPlacement}>Cancel</button>
             <button class="secondary-btn map-save-location" disabled={!draftPoint || locating} onclick={confirmPlacement}>{locating ? 'Saving…' : 'Use this location'}</button>
           </div>
-        </section>{:else if loading}<div class="map-loading-chip" role="status">
-          Loading recorded addresses…
-        </div>{/if}
+        </section>{/if}
     </div>
   </div>
-  <section class="map-changes" aria-label="Location changes" aria-busy={loading}>
-    <div class="map-changes-heading">
-      <button
-        class="text-btn"
-        bind:this={changesToggle}
-        aria-expanded={changesOpen}
-        aria-controls="map-changes-drawer"
-        onclick={() => (changesOpen = !changesOpen)}
-      >
-        <span class="material-symbols-outlined" aria-hidden="true"
-          >{changesOpen ? 'expand_more' : 'expand_less'}</span
-        >
-        <strong>Location changes</strong>
-      </button>
-      <span class="map-changes-period"
-        >{loadedSequence !== null && snapshots.findIndex((s) => s.sequence === loadedSequence) > 0
-          ? `${date(snapshots[snapshots.findIndex((s) => s.sequence === loadedSequence) - 1].committed_at)} → ${date(snapshots.find((s) => s.sequence === loadedSequence)!.committed_at)}`
-          : 'First capture · starting locations'}</span
-      >
-      <button
-        class="secondary-btn"
-        aria-pressed={changesOnly}
-        onclick={() => {
-          changesOnly = !changesOnly;
-          playing = false;
-          selected = '';
-        }}>{changesOnly ? 'Browse all contacts' : 'Show only people who moved'}</button
-      >
-    </div>
-    <div id="map-changes-drawer" class="map-changes-drawer" hidden={!changesOpen}>
-      {#if changesOpen}
-        <div class="map-changes-summary" role="status">
-          {#if loading}Loading changes…{:else if error}Changes unavailable. Choose another capture or
-            retry.
-          {:else if index <= 0}This is the starting capture. Step forward or play to see who changed
-            address.
-          {:else}<strong
-              >{movedPeople.size}
-              {movedPeople.size === 1 ? 'person' : 'people'} changed address</strong
-            >
-            <span
-              >Compared with the previous capture{filterCount ? ' · current filters applied' : ''}.
-              New and removed addresses are not counted as moves.</span
-            >{/if}
-        </div>
-        {#if stepChanges.length && !error}
-          <div class="map-changes-list">
-            {#each stepChanges as move (rowId(move.after))}
-              <button class="map-change-row" disabled={placing} onclick={() => replayMove(move)}>
-                <strong
-                  >{move.after.display_name}<small>{addressKindLabel(
-                    move.after.address_type,
-                  )}</small></strong
-                >
-                <span><small>From</small>{move.before.address}</span>
-                <span><small>To</small>{move.after.address}</span>
-                <span class="map-change-location"
-                  >{movementPath(move)
-                    ? 'Play move'
-                    : move.before.location && move.after.location
-                      ? 'Same map pin'
-                      : 'Location needed'}</span
-                >
-              </button>
-            {/each}
-          </div>
-        {:else if !loading && !error && index > 0}<p class="map-changes-empty">
-            No address moves in this capture{filterCount ? ' match your filters' : ''}. Step forward
-            to continue.
-          </p>{/if}
-      {/if}
-    </div>
-  </section>
-  <footer class="map-time-controls">
-    <button
-      class="icon-btn"
-      aria-label="Previous map snapshot"
-      disabled={index <= 0 || loading}
-      onclick={() => {
-        playing = false;
-        changesOnly = true;
-        selected = '';
-        sequence = snapshots[index - 1].sequence;
-      }}><span class="material-symbols-outlined">skip_previous</span></button
-    >
-    <button
-      class="icon-btn map-play"
-      aria-label={playing ? 'Pause snapshot playback' : 'Play snapshot history'}
-      disabled={snapshots.length < 2}
-      onclick={() => {
-        changesOnly = true;
-        selected = '';
-        if (!playing && index === snapshots.length - 1) sequence = snapshots[0].sequence;
-        playing = !playing;
-      }}><span class="material-symbols-outlined">{playing ? 'pause' : 'play_arrow'}</span></button
-    >
-    <button
-      class="icon-btn"
-      aria-label="Next map snapshot"
-      disabled={index < 0 || index >= snapshots.length - 1 || loading}
-      onclick={() => {
-        playing = false;
-        changesOnly = true;
-        selected = '';
-        sequence = snapshots[index + 1].sequence;
-      }}><span class="material-symbols-outlined">skip_next</span></button
-    >
-    <label class="map-time-slider"
-      ><span>{capture ? date(capture.committed_at) : 'No snapshots'}</span><input
-        type="range"
-        aria-label="Map snapshot timeline"
-        min="0"
-        max={Math.max(0, snapshots.length - 1)}
-        value={Math.max(0, index)}
-        disabled={!snapshots.length}
-        oninput={(e) => {
-          playing = false;
-          changesOnly = true;
-          selected = '';
-          sequence = snapshots[Number(e.currentTarget.value)].sequence;
-        }}
-      /><span>{snapshots.length} captures</span></label
-    >
-    <MapSelect
-      label="Map snapshot"
-      value={sequence ?? ''}
-      options={snapshots.map((snap) => ({
-        value: snap.sequence,
-        label: `#${snap.sequence} · ${date(snap.committed_at)}`,
-      }))}
-      onchange={(value) => {
-        sequence = Number(value);
-        playing = false;
-      }}
-    />
-    <MapSelect
-      label="Snapshot playback speed"
-      value={speed ?? ''}
-      options={[
-        { value: 3000, label: 'Slow' },
-        { value: 1800, label: 'Normal' },
-        { value: 800, label: 'Fast' },
-      ]}
-      onchange={(value) => {
-        speed = Number(value);
-      }}
-    />
-  </footer>
   <p class="map-footnote">
     Showing archived postal addresses, not live locations. Capture dates record when an address was
     observed.

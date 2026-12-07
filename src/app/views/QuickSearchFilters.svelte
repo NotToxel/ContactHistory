@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CustomSelect from '../../lib/CustomSelect.svelte';
   import ArchiveSearchRule from './ArchiveSearchRule.svelte';
   import {
     newArchiveQuery,
@@ -33,13 +34,19 @@
       ><span class="material-symbols-outlined">close</span></button
     >
   </div>
-  <label
-    >Search in<select bind:value={scope}
-      ><option value="snapshot">Selected snapshot #{app.capture?.sequence}</option><option
-        value="latest">Latest snapshot</option
-      ><option value="history">All archived history</option></select
-    ></label
-  >
+  <label>
+    Search in
+    <CustomSelect
+      compact
+      ariaLabel="Search in"
+      bind:value={scope}
+      options={[
+        { value: 'snapshot', label: `Selected snapshot #${app.capture?.sequence}` },
+        { value: 'latest', label: 'Latest snapshot' },
+        { value: 'history', label: 'All archived history' },
+      ]}
+    />
+  </label>
   <ArchiveSearchRule {rule} />
   <p>Your search-bar text is included. Add more rules and search for changes in Archive Search.</p>
   <div class="archive-popover-actions">

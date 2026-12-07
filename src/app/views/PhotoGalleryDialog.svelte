@@ -31,7 +31,7 @@
 </script>
 
 {#if app.showPhotosModal && app.detail}
-  {@const contactPhotos = getContactPhotos(app.detail, app.media, app.avatarMap)}
+  {@const contactPhotos = getContactPhotos(app.detail, app.media, app.previewSequence === null ? app.avatarMap : {})}
   <div
     class="modal-overlay"
     use:app.focusDialog
@@ -59,7 +59,7 @@
           <p>
             {app.getDisplayName(app.detail)} <span aria-hidden="true">·</span>
             {photoView === 'snapshot'
-              ? `Snapshot #${app.capture?.sequence ?? '—'}`
+              ? `Snapshot #${app.previewSequence ?? app.capture?.sequence ?? '—'}`
               : 'All captured snapshots'}
           </p>
         </div>
@@ -135,15 +135,12 @@
           <div class="photos-modal-grid">
             {#each contactPhotos as photo}
               <div class="photo-card" aria-label={photo.label}>
-                <div class="photo-circle">
-                  <img
-                    src={photo.displayUrl}
-                    alt={photo.label}
-                    referrerpolicy="no-referrer"
-                    onerror={(e) => {
-                      (e.currentTarget as HTMLElement).classList.add('avatar-img-failed');
-                    }}
-                  />
+                <div class="photo-circle" class:empty-avatar={!photo.displayUrl}>
+                  {#if photo.displayUrl}
+                    <img src={photo.displayUrl} alt={photo.label} />
+                  {:else}
+                    <span class="material-symbols-outlined" aria-hidden="true">no_photography</span>
+                  {/if}
                 </div>
                 <div class="photo-label-row">
                   <span class="photo-label">{photo.label}</span>
@@ -188,6 +185,7 @@
                     >
                   {/if}
                 </div>
+                {#if !photo.displayUrl}<small>Photo not saved in this snapshot.</small>{/if}
               </div>
             {/each}
           </div>

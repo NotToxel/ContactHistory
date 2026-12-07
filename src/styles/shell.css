@@ -210,17 +210,20 @@ input.search-input:focus-visible {
 
 /* Initial Loading State */
 .initial-loading-container {
+  display: flex;
   flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--surface-base);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
-
-.initial-loading-spinner {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  animation: fadeIn 0.2s ease 0.2s forwards;
+.initial-loading-sidebar {
+  width: min(280px, 32vw);
+  flex-shrink: 0;
+  padding: 24px 12px;
+  border-inline-end: 1px solid var(--google-border);
+}
+.initial-loading-contacts {
+  flex: 1;
+  min-width: 0;
+  padding: 24px;
 }

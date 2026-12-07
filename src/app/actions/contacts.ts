@@ -41,34 +41,31 @@ export async function selectContact(
   this.selectedPhotoUrl = null;
   this.contactHistory = [];
   this.expandedHistoryVersions = new Set();
-  this.media = this.mediaCache.get(contact.resource_name) || [];
-  if (this.selected) {
+  const accountId = this.selected?.id;
+  const sequence = this.capture?.sequence;
+  const mediaKey = JSON.stringify([accountId, sequence, contact.resource_name]);
+  this.media = this.mediaCache.get(mediaKey) || [];
+  const isCurrent = () =>
+    request === this.previewRequest &&
+    this.selected?.id === accountId &&
+    this.capture?.sequence === sequence &&
+    this.detail?.resource_name === contact.resource_name;
+  if (accountId) {
+    if (sequence !== undefined) {
+      void api.media(accountId, sequence, contact.resource_name).then((loadedMedia) => {
+        if (!isCurrent()) return;
+        this.mediaCache.set(mediaKey, loadedMedia);
+        this.media = loadedMedia;
+      }).catch(() => {});
+    }
     this.loadingHistory = true;
     try {
-      const history = await api.contactHistory(this.selected.id, contact.resource_name);
-      if (request === this.previewRequest) this.contactHistory = history;
+      const history = await api.contactHistory(accountId, contact.resource_name);
+      if (isCurrent()) this.contactHistory = history;
     } catch (e) {
       if (request === this.previewRequest) this.contactHistory = [];
     } finally {
       if (request === this.previewRequest) this.loadingHistory = false;
-    }
-    if (this.capture) {
-      try {
-        const loadedMedia = await api.media(
-          this.selected.id,
-          this.capture.sequence,
-          contact.resource_name,
-        );
-        this.mediaCache.set(contact.resource_name, loadedMedia);
-        if (
-          request === this.previewRequest &&
-          this.detail?.resource_name === contact.resource_name
-        ) {
-          this.media = loadedMedia;
-        }
-      } catch (e) {
-        // non-blocking
-      }
     }
   }
 }
@@ -165,6 +162,9 @@ export async function changeCapture(
     AppModel,
     | 'capture'
     | 'captures'
+    | 'detail'
+    | 'loadingSnapshotContents'
+    | 'snapshotChangeRequest'
     | 'offset'
     | 'recordNavigation'
     | 'refreshChanges'
@@ -175,14 +175,25 @@ export async function changeCapture(
   >,
   sequence: number,
 ): Promise<void> {
-  this.capture = this.captures.find((c) => c.sequence === sequence);
+  const next = this.captures.find((c) => c.sequence === sequence);
+  if (!next) return;
+  const request = ++this.snapshotChangeRequest;
+  this.loadingSnapshotContents = true;
+  this.capture = next;
+  this.detail = undefined;
   this.offset = 0;
   this.selectedGroups = [];
   this.showSnapshotDropdown = false;
-  await this.refreshGroups();
-  await this.refreshContacts();
+  try {
+    await this.refreshGroups();
+    if (request !== this.snapshotChangeRequest) return;
+    await this.refreshContacts();
+  } finally {
+    if (request === this.snapshotChangeRequest) this.loadingSnapshotContents = false;
+  }
+  if (request !== this.snapshotChangeRequest) return;
   await this.refreshChanges();
-  this.recordNavigation();
+  if (request === this.snapshotChangeRequest) this.recordNavigation();
 }
 
 export async function previewContactRevision(
@@ -237,6 +248,7 @@ export async function previewContactRevision(
 export function restoreContactRevision(
   this: Pick<
     AppModel,
+    | 'capture'
     | 'detail'
     | 'media'
     | 'mediaCache'
@@ -244,6 +256,7 @@ export function restoreContactRevision(
     | 'previewBusy'
     | 'previewRequest'
     | 'previewSequence'
+    | 'selected'
     | 'selectedPhotoUrl'
   >,
 ): void {
@@ -253,7 +266,8 @@ export function restoreContactRevision(
   this.previewSequence = null;
   this.previewBusy = false;
   this.selectedPhotoUrl = null;
-  this.media = this.mediaCache.get(this.originalDetail.resource_name) || [];
+  const mediaKey = JSON.stringify([this.selected?.id, this.capture?.sequence, this.originalDetail.resource_name]);
+  this.media = this.mediaCache.get(mediaKey) || [];
 }
 
 export function selectPreviousContact(

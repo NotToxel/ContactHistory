@@ -1,32 +1,39 @@
 <script lang="ts">
+  import CustomSelect from '../../lib/CustomSelect.svelte';
   import { searchFields, searchOperators, type SearchRule } from '../../lib/archive-search';
   let {
     rule,
     index = 0,
     changes = false,
+    disabled = false,
     onremove,
-  }: { rule: SearchRule; index?: number; changes?: boolean; onremove?: () => void } = $props();
+  }: { rule: SearchRule; index?: number; changes?: boolean; disabled?: boolean; onremove?: () => void } = $props();
   const flag = $derived(rule.field === 'photo' || rule.field === 'favourite');
 </script>
 
 <div class="archive-rule">
-  <select
-    aria-label={`Field for rule ${index + 1}`}
+  <CustomSelect
+    compact
+    {disabled}
+    ariaLabel={`Field for rule ${index + 1}`}
     bind:value={rule.field}
-    onchange={() => {
-      if (rule.field === 'photo' || rule.field === 'favourite') {
+    options={searchFields.map(([value, label]) => ({ value, label }))}
+    onchange={(field) => {
+      if (field === 'photo' || field === 'favourite') {
         rule.operator = 'present';
         rule.value = '';
       }
     }}
-  >
-    {#each searchFields as [value, label]}<option {value}>{label}</option>{/each}
-  </select>
-  <select aria-label={`Condition for rule ${index + 1}`} bind:value={rule.operator}>
-    {#each searchOperators.filter(([value]) => !flag || value === 'present' || value === 'missing') as [value, label]}<option
-        {value}>{label}</option
-      >{/each}
-  </select>
+  />
+  <CustomSelect
+    compact
+    {disabled}
+    ariaLabel={`Condition for rule ${index + 1}`}
+    bind:value={rule.operator}
+    options={searchOperators
+      .filter(([value]) => !flag || value === 'present' || value === 'missing')
+      .map(([value, label]) => ({ value, label }))}
+  />
   {#if !['present', 'missing'].includes(rule.operator)}
     <input
       aria-label={`Value for rule ${index + 1}`}
@@ -37,11 +44,19 @@
   {:else}<span class="archive-rule-note"
       >{rule.operator === 'missing' ? 'No value recorded' : 'Has a recorded value'}</span
     >{/if}
-  {#if changes}<select aria-label={`Value side for rule ${index + 1}`} bind:value={rule.side}
-      ><option value="after">After</option><option value="before">Before</option><option
-        value="either">Before or after</option
-      ></select
-    >{/if}
+  {#if changes}
+    <CustomSelect
+      compact
+      {disabled}
+      ariaLabel={`Value side for rule ${index + 1}`}
+      bind:value={rule.side}
+      options={[
+        { value: 'after', label: 'After' },
+        { value: 'before', label: 'Before' },
+        { value: 'either', label: 'Before or after' },
+      ]}
+    />
+  {/if}
   {#if onremove}<button
       type="button"
       class="icon-btn"

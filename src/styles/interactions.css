@@ -13,6 +13,7 @@ button {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -104,11 +105,9 @@ button:disabled {
   overflow: auto;
   padding: 8px;
   border: 1px solid var(--google-border);
-  border-radius: 18px;
+  border-radius: var(--menu-radius);
   background: var(--surface-base);
-  box-shadow:
-    0 12px 34px rgba(32, 33, 36, 0.15),
-    0 2px 6px rgba(32, 33, 36, 0.08);
+  box-shadow: var(--menu-shadow);
   transform-origin: top right;
 }
 .account-menu {
@@ -133,7 +132,7 @@ button:disabled {
   width: 100%;
   gap: 12px;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--menu-item-radius);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -247,6 +246,12 @@ button:disabled {
   transition:
     box-shadow var(--motion-fast),
     transform var(--motion-fast);
+}
+.contact-map-page .secondary-btn {
+  transition: background-color var(--motion-fast), transform var(--motion-fast);
+}
+.contact-map-page .secondary-btn:active:not(:disabled) {
+  transform: scale(0.975);
 }
 /* Navigation feedback must track the pointer and click immediately. */
 .nav-item,

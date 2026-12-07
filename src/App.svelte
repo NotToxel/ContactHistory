@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadingSkeleton from './lib/LoadingSkeleton.svelte';
   import PrintDialog from './app/views/PrintDialog.svelte';
   import PhotoGalleryDialog from './app/views/PhotoGalleryDialog.svelte';
   import PhotoExportDialog from './app/views/PhotoExportDialog.svelte';
@@ -125,12 +126,12 @@
 
   <div class="content-body">
     {#if app.initializing}
-      <div class="initial-loading-container" aria-label="Loading contacts">
-        <div class="initial-loading-spinner">
-          <span
-            class="material-symbols-outlined spin"
-            style="font-size: 32px; color: var(--google-blue);">sync</span
-          >
+      <div class="initial-loading-container">
+        <div class="initial-loading-sidebar">
+          <LoadingSkeleton variant="labels" label="Loading labels" rows={7} />
+        </div>
+        <div class="initial-loading-contacts">
+          <LoadingSkeleton variant="contacts" label="Loading contacts" rows={8} />
         </div>
       </div>
     {:else if app.hasData && app.pageView !== 'onboarding'}
@@ -147,7 +148,7 @@
         {:else if app.pageView === 'search'}<ArchiveSearchView {app} />
         {:else if app.pageView === 'map'}
           {#await import('./app/views/ContactMapView.svelte')}
-            <p role="status" style="padding: 24px;">Opening the map…</p>
+            <LoadingSkeleton variant="map" label="Opening the map…" />
           {:then { default: ContactMapView }}
             <ContactMapView {app} />
           {:catch}

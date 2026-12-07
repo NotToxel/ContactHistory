@@ -170,13 +170,16 @@
           <div class="export-status success" role="status" aria-live="polite">
             <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
             <div>
-              <strong>Photos exported</strong>
+              <strong>{app.photoExportResult.failed_photos ? 'Photo export finished with omissions' : 'Photos exported'}</strong>
               <p>
                 {app.photoExportResult.exported_photos} photo{app.photoExportResult
                   .exported_photos === 1
                   ? ''
                   : 's'} saved
               </p>
+              {#if app.photoExportResult.failed_photos}
+                <p>{app.photoExportResult.failed_photos} could not be downloaded or prepared. Check your connection if those photos are missing from the archive.</p>
+              {/if}
               <code>{app.photoExportResult.destination}</code><small
                 >{app.photoExportResult.skipped_no_photo} without a photo{#if app.photoExportResult.skipped_default > 0}
                   · {app.photoExportResult.skipped_default} default avatar{app.photoExportResult

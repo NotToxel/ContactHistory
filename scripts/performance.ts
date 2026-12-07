@@ -2,18 +2,19 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findBrowserExecutable } from './browser-executable';
+import { cleanBrowserProfile, guardBrowserTest } from './browser-test-lifecycle.mjs';
+import tauriConfig from '../src-tauri/tauri.conf.json';
 
 // Production UI benchmark. All archive commands use isolated synthetic data;
 // Optional PERF_NATIVE=1 launches a separate desktop instance with temporary
 // archive and WebView2 directories. Neither mode opens the user's archive.
 const native = process.env.PERF_NATIVE === '1';
-const browser = [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-].find(existsSync);
-if (!browser) throw new Error('Edge or Chrome is required');
+const executable = native
+  ? process.env.PERF_NATIVE_EXECUTABLE || join(import.meta.dir, '../src-tauri/target/debug/contact-history.exe')
+  : findBrowserExecutable();
 if (!existsSync('dist/index.html')) throw new Error('Run bun run build first');
+await guardBrowserTest();
 const server = Bun.serve({
   port: 0,
   async fetch(request) {
@@ -23,6 +24,7 @@ const server = Bun.serve({
   },
 });
 const profile = mkdtempSync(join(tmpdir(), 'contact-history-perf-'));
+const mockBackupPath = join(profile, 'performance.contacthistory');
 const portProbe = Bun.serve({ port: 0, fetch: () => new Response('') });
 const nativePort = portProbe.port;
 portProbe.stop();
@@ -71,7 +73,7 @@ if (native) {
     }
     const seed = Bun.spawnSync(
       [
-        join(process.cwd(), 'src-tauri/target/debug/contact-history.exe'),
+        executable,
         'import-fixture',
         fixturePath,
         'perf',
@@ -96,7 +98,7 @@ if (native) {
   }
 }
 const proc = spawn(
-  native ? join(process.cwd(), 'src-tauri/target/debug/contact-history.exe') : browser,
+  executable,
   native
     ? []
     : [
@@ -194,7 +196,7 @@ function fixture(count: number, revisions: number) {
               reasons:['Matched email · old@example.test'],fields:{email:['old@example.test'],label:['Test label']},
               before:{emailAddresses:[{value:'old@example.test'}]},after:{emailAddresses:[{value:'new@example.test'}]},labels:{}}]};
           }
-          case 'plugin:dialog|save': return 'C:/Backups/performance.contacthistory';
+          case 'plugin:dialog|save': return ${JSON.stringify(mockBackupPath)};
           case 'backup_account':
             window.__lastBackupAccount=args.accountId;
             args.onProgress.onmessage('Checking archive integrity…');
@@ -225,7 +227,7 @@ try {
         target = targets.find(
           (t) =>
             t.type === 'page' &&
-            (t.url.startsWith('http://localhost:1420') ||
+            (t.url.startsWith(tauriConfig.build.devUrl) ||
               t.url.startsWith('http://tauri.localhost')),
         );
         if (target) break;
@@ -623,7 +625,13 @@ try {
     const metrics = await evaluate(`(async()=>{
       const paint = () => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
       const times = {};
-      const clickText = (selector,text) => {const el=[...document.querySelectorAll(selector)].find(e=>e.textContent.includes(text));if(!el)throw Error('Missing '+text);el.click();};
+      const clickText = (selector,text) => {
+        const elements = [...document.querySelectorAll(selector)];
+        const el = elements.find(e => e.textContent.trim() === text)
+          ?? elements.find(e => e.textContent.includes(text));
+        if (!el) throw Error('Missing ' + text);
+        el.click();
+      };
       async function measure(name, action) {const t=performance.now();action();await paint();times[name]=Math.round((performance.now()-t)*10)/10;}
       const frames=[]; let running=true; let prev=performance.now();
       function frame(now){frames.push(now-prev);prev=now;if(running)requestAnimationFrame(frame);}requestAnimationFrame(frame);
@@ -650,7 +658,7 @@ try {
       document.querySelector('[aria-label="Close settings"]').click();await paint();
       if(document.querySelector('.hero-name')?.textContent!==contactName)throw Error('Settings lost the contact');
       times.dialogShortcutsIsolated=true;
-      clickText('.nav-item','Contacts');await paint();
+      clickText('.nav-item .nav-label','Contacts');await paint();
       await measure('openChangesMs',()=>clickText('.nav-item','Changes'));
       times.changeCards=document.querySelectorAll('.contact-change-card').length;
       await measure('expandChangeMs',()=>document.querySelector('.change-card-main-header').click());
@@ -668,7 +676,7 @@ try {
       times.changelogCards=document.querySelectorAll('.contact-change-card').length;
       const older=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Load older changes');
       if(older){await measure('loadOlderMs',()=>older.click());if(window.__perfCalls.list_all_changes!==2)throw Error('Older history was not requested');}
-      clickText('.nav-item','Contacts');await paint();
+      clickText('.nav-item .nav-label','Contacts');await paint();
       const handle=document.querySelector('.sidebar-resizer');
       handle.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,clientX:256}));
       await measure('resizeBurstMs',()=>{for(let x=220;x<400;x++)window.dispatchEvent(new MouseEvent('mousemove',{clientX:x}));window.dispatchEvent(new MouseEvent('mouseup'));});
@@ -702,7 +710,7 @@ try {
       if(!document.querySelector('[aria-label="Back to list"]'))throw Error('Forward did not reopen contact');
       document.querySelector('[aria-label="Back to list"]').click();await paint();verifyPlace();
       clickText('.nav-item','Changes');await paint();
-      clickText('.nav-item','Contacts');await paint();verifyPlace();
+      clickText('.nav-item .nav-label','Contacts');await paint();verifyPlace();
       times.listPositionRestored=true;
       document.querySelector('[aria-label="Clear search"]').click();await paint();
       clickText('.nav-item','Backup archive');await paint();
@@ -712,7 +720,7 @@ try {
       for(let i=0;i<60 && !document.querySelector('.backup-complete');i++) await paint();
       if(!document.querySelector('.backup-complete') || window.__perfCalls.backup_account!==1)throw Error('Backup confirmation or duplicate protection failed');
       clickText('.backup-complete button','Open backup folder');await paint();
-      if(window.__openedBackupPath!=='C:/Backups/performance.contacthistory')throw Error('Wrong completed backup folder');
+      if(window.__openedBackupPath!==${JSON.stringify(mockBackupPath)})throw Error('Wrong completed backup folder');
       times.backupFeedbackVerified=true;
       [...document.querySelectorAll('.nav-item')].find(e=>e.querySelector('.nav-label')?.textContent==='Archive search').click();await paint();
       const archiveInput=document.querySelector('[aria-label="Archive search keywords"]');
@@ -737,7 +745,7 @@ try {
         throw Error('Loading more results changed the selection or scroll position');
       if(document.querySelector('.archive-pagination'))throw Error('Numbered search pagination is still visible');
       times.archiveLoadMoreVerified=true;
-      clickText('.nav-item','Contacts');await paint();
+      clickText('.nav-item .nav-label','Contacts');await paint();
       await measure('settingsMs',()=>document.querySelector('[aria-label="Settings"]').click());
       if(!document.querySelector('[role="dialog"]'))throw Error('Settings did not open');
       clickText('[role="dialog"] button','Done');await paint();
@@ -820,4 +828,5 @@ try {
   ws?.close();
   proc.kill();
   server.stop();
+  await cleanBrowserProfile(native ? join(profile, 'webview') : profile);
 }

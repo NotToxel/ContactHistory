@@ -86,26 +86,15 @@ export function getPhotoUrl(payload: Record<string, unknown>): string {
 }
 
 export function getAvatarSource(
-  this: Pick<AppModel, 'avatarMap' | 'detail' | 'getPhotoUrl' | 'selectedPhotoUrl'>,
+  this: Pick<AppModel, 'avatarMap' | 'detail' | 'getPhotoUrl' | 'previewSequence' | 'selectedPhotoUrl'>,
   c: Contact,
   mediaList: MediaView[] = [],
 ): string {
-  if (this.selectedPhotoUrl && this.detail?.resource_name === c.resource_name) {
-    const match = mediaList.find((m) => m.source_url === this.selectedPhotoUrl && m.data_url);
-    if (match?.data_url) return match.data_url;
-    if (this.avatarMap[this.selectedPhotoUrl]) return this.avatarMap[this.selectedPhotoUrl];
-    return this.selectedPhotoUrl;
-  }
-  const preferredUrl = this.getPhotoUrl(c.payload);
-  if (preferredUrl) {
-    if (this.avatarMap[preferredUrl]) return this.avatarMap[preferredUrl];
-    const match = mediaList.find((m) => m.source_url === preferredUrl && m.data_url);
-    if (match?.data_url) return match.data_url;
-    return preferredUrl;
-  }
-  const localAvatar = this.avatarMap[c.resource_name];
-  if (localAvatar) return localAvatar;
-  const firstMedia = mediaList.find((m) => m.data_url);
-  if (firstMedia?.data_url) return firstMedia.data_url;
-  return '';
+  const isDetail = c === this.detail;
+  const preferredUrl = (isDetail && this.selectedPhotoUrl) || this.getPhotoUrl(c.payload);
+  const exactPhoto = mediaList.find((media) => media.source_url === preferredUrl && media.data_url);
+  if (exactPhoto?.data_url) return exactPhoto.data_url;
+  if (preferredUrl.startsWith('data:image/')) return preferredUrl;
+  const snapshotAvatar = isDetail && this.previewSequence !== null ? '' : this.avatarMap[c.resource_name];
+  return snapshotAvatar || (isDetail && mediaList.find((media) => media.data_url)?.data_url) || '';
 }

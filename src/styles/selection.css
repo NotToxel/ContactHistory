@@ -70,8 +70,8 @@
   right: 0;
   background: var(--surface-base);
   border: 1px solid var(--google-border);
-  border-radius: 12px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18);
+  border-radius: var(--menu-radius);
+  box-shadow: var(--menu-shadow);
   min-width: 270px;
   z-index: 200;
   overflow: hidden;
@@ -116,8 +116,4 @@
 .selection-menu-item .menu-item-subtitle {
   font-size: 11px;
   color: var(--google-text-secondary);
-}
-
-:root[data-theme='dark'] .selection-download-menu {
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
 }

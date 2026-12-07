@@ -88,8 +88,8 @@
   left: 0;
   background: var(--surface-base);
   border: none;
-  border-radius: 12px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  border-radius: var(--menu-radius);
+  box-shadow: var(--menu-shadow);
   min-width: 200px;
   z-index: 210;
   padding: 6px;

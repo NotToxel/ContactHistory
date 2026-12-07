@@ -17,6 +17,20 @@ let lastLookup = 0;
 const cachedLookup = createLookupCache<MapCandidate[]>(googlePinLifetime);
 let lookupQueue: Promise<unknown> = Promise.resolve();
 
+async function withGoogleMapsTimeout<T>(request: Promise<T>, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), 12_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class GoogleMapsReloadRequiredError extends Error {
   constructor() {
     super(
@@ -52,7 +66,7 @@ export async function loadGoogleMaps(key: string): Promise<typeof google.maps> {
                   'Google Maps did not load. Check your connection, API key and billing setup.',
                 ),
               ),
-            25000,
+            12000,
           );
           scope[callback] = () => finish();
           scope.gm_authFailure = () => {
@@ -70,8 +84,9 @@ export async function loadGoogleMaps(key: string): Promise<typeof google.maps> {
           document.head.append(script);
         });
       }
-      await Promise.all(
-        ['maps', 'marker', 'geocoding'].map((library) => google.maps.importLibrary(library)),
+      await withGoogleMapsTimeout(
+        Promise.all(['maps', 'marker', 'geocoding'].map((library) => google.maps.importLibrary(library))),
+        'Google Maps did not finish loading. Check your internet connection and try again.',
       );
       return google.maps;
     })().catch((error) => {
@@ -156,16 +171,20 @@ async function requestGoogleAddress(
   if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
   lastLookup = Date.now();
   try {
-    const response = await new maps.Geocoder().geocode({
-      address,
-      ...(country ? { componentRestrictions: { country } } : {}),
-    });
+    const response = await withGoogleMapsTimeout(
+      new maps.Geocoder().geocode({
+        address,
+        ...(country ? { componentRestrictions: { country } } : {}),
+      }),
+      'Google address lookup timed out. Check your internet connection and try again.',
+    );
     return googleCandidates(response.results);
   } catch (error) {
     if (String(error).includes('ZERO_RESULTS')) return [];
+    if (error instanceof Error && error.message.startsWith('Google address lookup timed out.')) throw error;
     // The SDK's raw errors can include request details. Keep UI errors generic.
     throw new Error(
-      'Google address lookup failed. Check that Geocoding API is enabled, your key restrictions, billing and quota.',
+      'Google address lookup failed. Check your connection, Geocoding API settings and quota.',
     );
   }
 }

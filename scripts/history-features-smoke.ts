@@ -2,22 +2,19 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findBrowserExecutable } from './browser-executable';
+import { cleanBrowserProfile, guardBrowserTest } from './browser-test-lifecycle.mjs';
 import { runMapChecks } from './map-workspace-checks';
 import { runPlacementChecks } from './map-placement-checks';
-import { runTimelineChecks } from './map-timeline-checks';
 
 // Run after bun run build: bun run scripts/history-features-smoke.ts
 // Production frontend, mocked IPC, synthetic contacts, isolated browser profile.
 // Does not launch the native executable or open any real contact archive.
-const browser = [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-].find(existsSync);
-if (!browser) throw Error('Edge or Chrome is required');
+const browser = findBrowserExecutable();
 if (!existsSync('dist/index.html')) throw Error('Run bun run build first');
 const output = join(process.cwd(), '.smoke/history-features');
 mkdirSync(output, { recursive: true });
+await guardBrowserTest();
 const server = Bun.serve({
   port: 0,
   async fetch(request) {
@@ -221,6 +218,7 @@ function installFixtures() {
   w.__historyCalls = [];
   w.__historyErrors = [];
   w.__photoFixtureMode = 'all';
+  w.__captureFailureDelay = 0;
   w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   w.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
@@ -250,11 +248,14 @@ function installFixtures() {
             : groups;
         case 'list_avatars':
           return Object.fromEntries(
-            [1, 2, 3].map((seq) => [
-              `https://fixture.example.test/contacts/${seq}.png`,
-              photos[seq - 1],
+            [0, 1, 2].map((index) => [
+              `people/${index}`,
+              photos[(args.sequence ?? 3) - 1],
             ]),
           );
+        case 'capture_now':
+          await new Promise((resolve) => setTimeout(resolve, w.__captureFailureDelay));
+          throw Error('Could not reach Google Contacts. Check your internet connection and try Capture now again.');
         case 'list_changes':
         case 'list_all_changes':
         case 'compare_snapshots':
@@ -322,6 +323,10 @@ function installFixtures() {
         case 'map_regeneration_addresses':
           return [...new Map(captures.flatMap((capture)=>mapRows(capture.sequence)).map((row)=>[row.address_key,{...row,avatar:null}])).values()];
         case 'map_snapshot':
+          if (w.__mapSamePerson) {
+            const rows = mapRows(args.sequence);
+            return [...rows, { ...rows[0], address_type: 'work' }];
+          }
           if (w.__mapSharedAddress) {
             const rows = mapRows(args.sequence);
             rows[1] = { ...rows[1], address: rows[0].address, address_key: rows[0].address_key, location: rows[0].location };
@@ -441,16 +446,61 @@ try {
     `document.querySelectorAll('.contact-row').length===3`,
     'Synthetic contacts did not render',
   );
-  if (process.argv.includes('--timeline-only')) {
-    results.timeline = await runTimelineChecks({ click, clickText, setValue, evaluate, waitFor, screenshot, call });
+  if (process.argv.includes('--offline-only')) {
+    for (const delay of [0, 1800]) {
+      await call('Network.emulateNetworkConditions', {
+        offline: delay === 0,
+        latency: delay,
+        downloadThroughput: delay === 0 ? 0 : 1024,
+        uploadThroughput: delay === 0 ? 0 : 1024,
+      });
+      await evaluate(`window.__captureFailureDelay = ${delay}`);
+      const localPhoto = (selector: string) =>
+        `[...document.querySelectorAll(${JSON.stringify(selector)})].some(img => img.src.startsWith('data:image/') && img.complete && img.naturalWidth > 0)`;
+      await waitFor(localPhoto('.contact-row img'), 'Saved row avatar did not decode');
+      await clickText('button', 'Capture now');
+      await click('.contact-row');
+      await waitFor(localPhoto('.hero-avatar img'), 'Saved contact profile photo did not decode');
+      await click('.hero-avatar');
+      await waitFor(localPhoto('.photo-card img'), 'Saved gallery photo did not decode');
+      if (delay && !(await evaluate(`!!document.querySelector('.capture-banner')`)))
+        throw Error('The archive should remain usable while the capture request is pending');
+      await click('[aria-label="Close photos dialog"]');
+      await waitFor(
+        `document.querySelector('.error-banner-message')?.textContent.includes('Check your internet connection') &&
+          [...document.querySelectorAll('button')].some(button => button.textContent.includes('Capture now') && !button.disabled)`,
+        'Capture failure did not explain connectivity or restore the action',
+      );
+      await click('[aria-label="Dismiss error"]');
+      await click('[aria-label="Back to list"]');
+    }
+    if (requests.some((url) => url.startsWith('https://fixture.example.test/contacts/')))
+      throw Error('Archived photos should not request the remote source');
     if (exceptions.length) throw Error(JSON.stringify(exceptions));
-    console.log(JSON.stringify(results, null, 2));
+    console.log('Saved contact photos rendered and capture failures recovered under offline and throttled networks.');
   } else if (process.argv.includes('--placement-only')) {
     results.placement = await runPlacementChecks({ click, clickText, setValue, evaluate, waitFor, screenshot, call });
     if (exceptions.length) throw Error(JSON.stringify(exceptions));
     console.log(JSON.stringify(results, null, 2));
   } else {
   if (!process.argv.includes('--map-only')) {
+    await evaluate(`document.getElementById('account-menu-trigger').focus()`);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(
+      `document.activeElement.matches('.account-menu-item.selected')`,
+      'Keyboard opening should focus the active Google account',
+    );
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End' });
+    await waitFor(
+      `document.activeElement.textContent.includes('Settings & preferences') && document.activeElement.matches('.account-menu-action')`,
+      'End should focus the final account menu action',
+    );
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+    await waitFor(
+      `!document.getElementById('account-menu') && document.activeElement.id === 'account-menu-trigger'`,
+      'Escape should close the account menu and restore trigger focus',
+    );
+    results.accountMenu = { keyboardNavigation: true, focusRestored: true };
     await click('.contact-row');
     await waitFor(
       `!!document.querySelector('[aria-label="Show address history"]')`,
@@ -669,10 +719,29 @@ try {
       call,
     });
 
+    await evaluate(`document.querySelector('[aria-label="Settings"]').focus()`);
     await click('[aria-label="Settings"]');
     await waitFor(
       `document.querySelector('.settings-body')?.textContent.includes('Last successful check')`,
       'Settings capture status did not render',
+    );
+    await waitFor(
+      `document.activeElement.matches('[aria-label="Close settings"]')`,
+      'Settings should focus its first control',
+    );
+    await call('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: 'Tab', code: 'Tab', modifiers: 8, windowsVirtualKeyCode: 9,
+    });
+    await waitFor(
+      `document.activeElement.closest('[aria-modal="true"]') && document.activeElement.textContent.trim()==='Done'`,
+      'Shift+Tab should wrap to the final Settings action',
+    );
+    await call('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9,
+    });
+    await waitFor(
+      `document.activeElement.matches('[aria-label="Close settings"]')`,
+      'Tab should wrap back to the first Settings action',
     );
     await evaluate(
       `document.querySelectorAll('.settings-section-header')[document.querySelectorAll('.settings-section-header').length-2]?.scrollIntoView({block:'start'})`,
@@ -684,6 +753,11 @@ try {
     if (!timestamps.text.includes('Last change captured') || timestamps.check > 12)
       throw Error('Capture status is missing or continually refreshing');
     await click('[aria-label="Close settings"]');
+    await waitFor(
+      `document.activeElement.matches('[aria-label="Settings"]')`,
+      'Closing Settings should restore trigger focus',
+    );
+    results.dialogFocus = { wrap: true, focusRestored: true };
     results.captureStatus = { separateDates: true, boundedRefresh: true };
 
     await call('Emulation.setDeviceMetricsOverride', {
@@ -772,4 +846,5 @@ try {
   ws?.close();
   proc.kill();
   server.stop();
+  await cleanBrowserProfile(profile);
 }

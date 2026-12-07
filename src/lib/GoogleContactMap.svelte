@@ -1,7 +1,7 @@
 <script lang="ts">
+  import LoadingSkeleton from './LoadingSkeleton.svelte';
   import { onMount, untrack } from 'svelte';
   import type { MarkerClusterer } from '@googlemaps/markerclusterer';
-  import { animateMapMovement } from './map-movement-replay';
   import {
     loadGoogleMaps,
     GoogleMapsReloadRequiredError,
@@ -30,15 +30,11 @@
     dark,
     rows,
     movements,
-    replay,
-    movedResources = [],
     selected,
     markerStyle,
     groupStyle,
     clustered,
     showNames,
-    showTrails,
-    showDirection,
     showScale,
     colour,
     colours,
@@ -54,6 +50,7 @@
     onready,
     onviewport,
     onexternal,
+    onoffline,
     placing = false,
     previewPoint = null,
   }: {
@@ -62,15 +59,11 @@
     dark: boolean;
     rows: MapAddress[];
     movements: AddressMovement[];
-    replay: { move: AddressMovement } | null;
-    movedResources?: string[];
     selected: string;
     markerStyle: 'faces' | 'names' | 'pins';
     groupStyle: GroupStyle;
     clustered: boolean;
     showNames: boolean;
-    showTrails: boolean;
-    showDirection: boolean;
     showScale: boolean;
     colour: (row: MapAddress) => string;
     colours: Record<string, string>;
@@ -92,6 +85,7 @@
       east: number;
     }) => void;
     onexternal: (url: string) => void;
+    onoffline: () => void;
     placing?: boolean;
     previewPoint?: { latitude: number; longitude: number } | null;
   } = $props();
@@ -273,13 +267,13 @@
     generation;
     if (!map || !point || !members.length || loading || error) return;
     const content = untrack(() =>
-      groupPopupContent(members, colour, onchoose, onviewgroup, onclosegroup),
+      groupPopupContent(members, colour, onchoose, onviewgroup, onclosegroup, host.clientWidth),
     );
     const popup = new google.maps.InfoWindow({
       content,
       position: { lat: point.latitude, lng: point.longitude },
       pixelOffset: new google.maps.Size(0, -30),
-      maxWidth: 270,
+      maxWidth: 364,
       headerDisabled: true,
       ariaLabel: content.getAttribute('aria-label') ?? 'Contacts at this location',
     });
@@ -460,67 +454,18 @@
     });
   });
   $effect(() => {
-    const move = replay?.move;
-    generation;
-    if (!map || loading || error || !move) return;
-    const path = movementPath(move);
-    if (!path) return;
-    const toLatLng = ([lat, lng]: [number, number]) => ({ lat, lng });
-    const stroke = getComputedStyle(host).getPropertyValue('--google-blue').trim();
-    const origin = toLatLng(path[0]);
-    const route = new google.maps.Polyline({
-      map,
-      path: [origin],
-      strokeColor: stroke,
-      strokeWeight: 4,
-      clickable: false,
-    });
-    const from = document.createElement('div');
-    from.className = 'map-move-replay-origin';
-    from.style.setProperty('--marker-color', stroke);
-    const start = new google.maps.marker.AdvancedMarkerElement({
-      map,
-      position: origin,
-      content: from,
-      anchorTop: '-50%',
-      anchorLeft: '-50%',
-    });
-    const dot = document.createElement('div');
-    dot.className = 'map-move-replay-dot';
-    const traveler = new google.maps.marker.AdvancedMarkerElement({
-      map,
-      position: origin,
-      content: dot,
-      zIndex: 1500,
-      anchorTop: '-50%',
-      anchorLeft: '-50%',
-    });
-    const stop = animateMapMovement(path, (point, finished) => {
-      const position = toLatLng(point);
-      route.setPath([origin, position]);
-      if (finished) traveler.map = null;
-      else traveler.position = position;
-    });
-    return () => {
-      stop?.();
-      route.setMap(null);
-      start.map = null;
-      traveler.map = null;
-    };
-  });
-  $effect(() => {
-    const changes = movements,
-      show = showTrails,
-      direction = showDirection;
+    const changes = movements;
     generation;
     colours;
-    if (!map || loading || error || !show) return;
+    if (!map || loading || error || !changes.length) return;
     const lines: google.maps.Polyline[] = [];
     const origins: google.maps.marker.AdvancedMarkerElement[] = [];
+    const defaultStroke = getComputedStyle(host).getPropertyValue('--google-blue').trim();
     for (const move of changes) {
       const path = movementPath(move);
       if (!path) continue;
-      const stroke = colour(move.after);
+      const labelColour = colour(move.after);
+      const stroke = labelColour === 'var(--google-blue)' ? defaultStroke : labelColour;
       const description = `${move.after.display_name} · From: ${move.before.address} · To: ${move.after.address}`;
       lines.push(
         new google.maps.Polyline({
@@ -530,14 +475,12 @@
           strokeWeight: 2,
           strokeOpacity: 0.7,
           clickable: false,
-          icons: direction
-            ? [
-                {
-                  icon: { path: 'M -2,3 0,0 2,3', strokeColor: stroke, strokeWeight: 3, scale: 2 },
-                  offset: '50%',
-                },
-              ]
-            : [],
+          icons: [
+            {
+              icon: { path: 'M -2,3 0,0 2,3', strokeColor: stroke, strokeWeight: 3, scale: 2 },
+              offset: '50%',
+            },
+          ],
         }),
       );
       const content = document.createElement('div');
@@ -567,10 +510,6 @@
     markerRevision;
     for (const [id, { marker, element }] of contactMarkers) {
       element.classList.toggle('chosen', id === chosen);
-      element.classList.toggle(
-        'moved',
-        movedResources.includes(markerRows.get(marker)?.resource_name ?? ''),
-      );
       marker.zIndex = id === chosen ? 1000 : undefined;
     }
   });
@@ -590,7 +529,7 @@
   aria-label="Google contact address map"
   onclickcapture={externalLink}
 ></div>
-{#if loading}<div class="map-loading-chip" role="status">Loading Google Maps…</div>{/if}
+{#if loading}<div class="map-stage-loading"><LoadingSkeleton variant="map" label="Loading Google Maps…" /></div>{/if}
 {#if error}<div class="google-map-error" role="alert">
     <strong>Google Maps is unavailable</strong>
     <p>{error}</p>
@@ -602,4 +541,5 @@
         else retry++;
       }}>{reloadRequired ? 'Apply saved key and reload' : 'Retry Google Maps'}</button
     >
+    <button class="secondary-btn" onclick={onoffline}>Use offline outline</button>
   </div>{/if}

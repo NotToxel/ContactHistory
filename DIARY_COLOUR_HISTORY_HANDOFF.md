@@ -2,7 +2,7 @@
 
 ## Instruction to the receiving agent
 
-Create a separate sibling project forked from `C:/Development/ContactHistory` for browsing the history of colours assigned to people in a Diarium diary. This brief is the implementation request. Use `DiaryColourHistory` as a provisional project/directory name unless the user chooses another. Keep the original ContactHistory application intact. Inspect the source and applicable AGENTS.md instructions before editing. Proceed through the stages below; deliver a working application, not just a scaffold.
+Create a separate sibling project forked from the ContactHistory checkout for browsing the history of colours assigned to people in a Diarium diary. This brief is the implementation request. Use `DiaryColourHistory` as a provisional project/directory name unless the user chooses another. Keep the original ContactHistory application intact. Inspect the source and applicable AGENTS.md instructions before editing. Proceed through the stages below; deliver a working application, not just a scaffold.
 
 Use Bun exclusively for dependency, development, build and test commands. Never use npm, npx, yarn or pnpm. Retain the existing Tauri 2, Rust, Svelte 5 and TypeScript stack. Run Rust tests through `bun run test:rust`. Preserve the inherited licence and attribution; the source package declares AGPL-3.0-only.
 
@@ -16,7 +16,7 @@ Reuse ContactHistory's desktop layout, search patterns, person detail/history pr
 
 ## Verified source database
 
-Path: `C:/Users/cl/OneDrive/Life/Diary/Diarium.diary`.
+Use the Diarium diary path supplied by the user.
 
 Read-only inspection on 13 October 2026 found a SQLite database of 296,394,752 bytes. Relevant schema:
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadingSkeleton from '../../lib/LoadingSkeleton.svelte';
   import { computeContactDiff } from '../../lib/diff';
   import FieldChanges from '../../lib/FieldChanges.svelte';
   import type { AppModel } from '../model.svelte';
@@ -51,14 +52,7 @@
 
     <!-- Timeline Log Entries -->
     {#if app.loadingHistory}
-      <div
-        style="display: flex; align-items: center; justify-content: center; gap: 8px; padding: 24px; color: var(--google-text-secondary); font-size: 13px;"
-      >
-        <span class="material-symbols-outlined" style="animation: spin 1s linear infinite;"
-          >sync</span
-        >
-        <span>Loading history log...</span>
-      </div>
+      <LoadingSkeleton label="Loading contact history" />
     {:else if app.contactHistory.length === 0}
       <div
         style="padding: 16px; text-align: center; color: var(--google-text-secondary); font-size: 13px;"

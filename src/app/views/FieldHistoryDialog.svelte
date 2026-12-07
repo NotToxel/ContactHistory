@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadingSkeleton from '../../lib/LoadingSkeleton.svelte';
   import { api, type ContactHistoryEntry, type ContactSnapshotEntry } from '../../lib/ipc';
   import {
     buildFieldHistory,
@@ -203,7 +204,7 @@
       </button>
     </header>
     {#if loading}
-      <p class="field-history-status" role="status">Loading history…</p>
+      <LoadingSkeleton label="Loading field history" />
     {:else if error}
       <div class="field-history-status" role="alert">
         <p>{error}</p>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadingSkeleton from '../../lib/LoadingSkeleton.svelte';
   import SnapshotSelect from '../../lib/SnapshotSelect.svelte';
   import ContactChangeCard from '../../lib/ContactChangeCard.svelte';
   import ChangePagination from './ChangePagination.svelte';
@@ -248,6 +249,9 @@
       </div>
     {/if}
 
+    {#if app.loadingComparison || app.loadingSnapshotContents}
+      <LoadingSkeleton label="Loading snapshot comparison" rows={5} />
+    {:else}
     <!-- Summary Metrics & Filter Toolbar -->
     {#if app.changes.length > 0}
       <div class="changes-stats-row">
@@ -408,6 +412,7 @@
         </button>
       </div>
     {/if}
+    {/if}
   {:else}
     <!-- TAB 2: ENTIRE CHANGELOG -->
     <!-- Full Lifetime Archive Stats -->
@@ -501,13 +506,7 @@
       </p>
     {/if}
     {#if app.loadingChangelog && app.changelogList.length === 0}
-      <div class="empty-state" style="padding: 60px 20px;">
-        <span
-          class="material-symbols-outlined spin"
-          style="font-size: 36px; color: var(--google-blue); margin-bottom: 12px;">sync</span
-        >
-        <h3 class="empty-state-title">Loading entire changelog...</h3>
-      </div>
+      <LoadingSkeleton label="Loading changelog" rows={5} />
     {:else if visibleGroups.length > 0}
       <ChangePagination total={app.filteredChangelog.length} bind:page={changelogPage} />
       <!-- Chronological Snapshot Timeline Feed -->

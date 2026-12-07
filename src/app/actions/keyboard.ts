@@ -133,6 +133,7 @@ export function handleGlobalKeyDown(
   }
 
   if (event.key === 'Escape') {
+    if (document.querySelector('.missing-fields [popover]:popover-open')) return;
     if (this.showSearchFilters) {
       this.showSearchFilters = false;
       return;

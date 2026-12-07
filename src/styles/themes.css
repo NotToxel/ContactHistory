@@ -2,6 +2,7 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --surface-base: #161a20;
+  --menu-shadow: 0 8px 24px rgb(0 0 0 / 45%);
   --google-surface: #1e242e;
   --google-surface-hover: #262e3a;
   --google-surface-active: #323d4c;

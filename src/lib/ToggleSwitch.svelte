@@ -4,12 +4,14 @@
     disabled = false,
     label = '',
     id = '',
+    showLabel = false,
     onchange,
   }: {
     checked?: boolean;
     disabled?: boolean;
     label?: string;
     id?: string;
+    showLabel?: boolean;
     onchange?: (checked: boolean) => void;
   } = $props();
 
@@ -17,13 +19,6 @@
     if (disabled) return;
     checked = !checked;
     onchange?.(checked);
-  }
-
-  function handleKeydown(event: KeyboardEvent) {
-    if (event.key === ' ' || event.key === 'Enter') {
-      event.preventDefault();
-      toggle();
-    }
   }
 </script>
 
@@ -33,29 +28,35 @@
   {id}
   aria-checked={checked}
   aria-label={label}
-  class="toggle-switch"
-  class:checked
-  class:disabled
+  class={showLabel ? 'map-check' : 'toggle-switch'}
   {disabled}
-  tabindex={disabled ? -1 : 0}
   onclick={toggle}
-  onkeydown={handleKeydown}
 >
-  <span class="toggle-thumb" aria-hidden="true"></span>
+  {#if showLabel}<span>{label}</span>{/if}
+  <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
 </button>
 
 <style>
   .toggle-switch {
+    display: inline-flex;
+    flex: none;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .toggle-track {
     position: relative;
     display: inline-flex;
     align-items: center;
     width: 44px;
     height: 24px;
     padding: 0;
-    background-color: var(--google-border);
-    border: 2px solid transparent;
+    background-color: var(--google-surface-active);
+    border: 2px solid var(--control-border);
     border-radius: 9999px;
-    cursor: pointer;
     flex-shrink: 0;
     transition:
       background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
@@ -65,19 +66,18 @@
     -webkit-user-select: none;
   }
 
-  .toggle-switch:focus-visible {
-    box-shadow:
-      0 0 0 2px var(--surface-base),
-      0 0 0 4px var(--google-blue);
-  }
-
-  .toggle-switch.checked {
+  button[aria-checked='true'] .toggle-track {
     background-color: var(--google-blue);
+    border-color: var(--google-blue);
   }
 
-  .toggle-switch.disabled {
-    opacity: 0.45;
+  .toggle-switch:disabled {
+    background: transparent;
     cursor: not-allowed;
+  }
+
+  button:disabled .toggle-track {
+    opacity: 0.55;
   }
 
   .toggle-thumb {
@@ -86,26 +86,20 @@
     top: 2px;
     width: 16px;
     height: 16px;
-    background-color: #ffffff;
+    background-color: var(--google-text-secondary);
     border-radius: 50%;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 
-  .toggle-switch.checked .toggle-thumb {
+  button[aria-checked='true'] .toggle-thumb {
+    background-color: var(--on-accent);
     transform: translateX(20px);
   }
 
-  :root[data-theme='dark'] .toggle-switch {
-    background-color: #384352;
-  }
-
-  :root[data-theme='dark'] .toggle-switch.checked {
-    background-color: var(--google-blue);
-  }
-
-  :root[data-theme='dark'] .toggle-thumb {
-    background-color: #ffffff;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  @media (prefers-reduced-motion: reduce) {
+    .toggle-track,
+    .toggle-thumb {
+      transition: none;
+    }
   }
 </style>

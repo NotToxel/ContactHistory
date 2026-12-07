@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadingSkeleton from '../../lib/LoadingSkeleton.svelte';
   import MissingFieldsFilter from '../../lib/MissingFieldsFilter.svelte';
   import { SIDEBAR } from '../layout';
 
@@ -140,7 +141,12 @@
     </div>
 
     <!-- Labels Section -->
-    {#if app.groups.length > 0}
+    {#if app.loadingSnapshots || app.loadingGroups}
+      <div class="sidebar-section">
+        <div class="sidebar-section-header">Labels</div>
+        <LoadingSkeleton variant="labels" label="Loading labels" />
+      </div>
+    {:else if app.groups.length > 0}
       <div class="sidebar-section" class:has-selected-labels={app.selectedGroups.length > 0}>
         <div class="sidebar-section-header sidebar-section-header-row">
           <div class="sidebar-header-left">

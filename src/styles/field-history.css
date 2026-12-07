@@ -13,10 +13,10 @@
   box-sizing: border-box;
   padding: 8px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--menu-radius);
   color: var(--google-text);
   background: var(--surface-base);
-  box-shadow: 0 3px 16px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--menu-shadow);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -71,6 +71,11 @@
   color: var(--google-text-secondary);
   font-size: 12px;
   line-height: 1.5;
+}
+.field-history-status[role='alert'] {
+  border-radius: var(--error-radius);
+  background: var(--google-danger-surface);
+  color: var(--google-danger);
 }
 .field-history-results {
   max-height: min(320px, 60dvh);

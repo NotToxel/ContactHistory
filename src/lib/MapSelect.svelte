@@ -33,19 +33,32 @@
   });
   function position() {
     const rect = trigger.getBoundingClientRect();
-    menu.style.minWidth = `${Math.max(160, rect.width)}px`;
-    menu.style.maxWidth = `${Math.min(360, window.innerWidth - 24)}px`;
+    const maxWidth = Math.min(360, window.innerWidth - 24);
+    menu.style.minWidth = `${Math.min(maxWidth, Math.max(160, rect.width))}px`;
+    menu.style.maxWidth = `${maxWidth}px`;
+    menu.style.maxHeight = '';
+    const below = window.innerHeight - rect.bottom - 18;
+    const above = rect.top - 18;
+    const openAbove = menu.offsetHeight > below && above > below;
+    menu.style.maxHeight = `min(360px, 65vh, ${Math.max(0, openAbove ? above : below)}px)`;
     menu.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 12))}px`;
-    menu.style.top = `${rect.bottom + menu.offsetHeight + 8 < window.innerHeight ? rect.bottom + 6 : Math.max(12, rect.top - menu.offsetHeight - 6)}px`;
+    menu.style.top = `${openAbove ? rect.top - menu.offsetHeight - 6 : rect.bottom + 6}px`;
   }
   function show() {
-    focused = Math.max(
-      0,
-      options.findIndex((option) => option.value === value),
-    );
+    const selectedIndex = options.findIndex((option) => option.value === value && !option.disabled);
+    focused = selectedIndex < 0 ? options.findIndex((option) => !option.disabled) : selectedIndex;
     menu.showPopover();
     position();
     open = true;
+    scrollToFocused();
+  }
+  function scrollToFocused() {
+    const option = menu.querySelectorAll<HTMLElement>('[role="option"]')[focused];
+    if (!option) return;
+    const bounds = option.getBoundingClientRect();
+    const viewport = menu.getBoundingClientRect();
+    if (bounds.top < viewport.top) menu.scrollTop += bounds.top - viewport.top;
+    else if (bounds.bottom > viewport.bottom) menu.scrollTop += bounds.bottom - viewport.bottom;
   }
   function choose(index: number) {
     if (!options[index] || options[index].disabled) return;
@@ -55,8 +68,10 @@
     trigger.focus();
   }
   function keydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
+    if (open && (event.key === 'Escape' || event.key === 'Tab')) {
+      if (event.key === 'Escape') event.preventDefault();
       menu.hidePopover();
+      trigger.focus();
       return;
     }
     if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '].includes(event.key)) {
@@ -74,9 +89,7 @@
         event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : focused + direction;
       while (next >= 0 && next < options.length && options[next].disabled) next += direction;
       if (next >= 0 && next < options.length) focused = next;
-      menu
-        .querySelectorAll<HTMLElement>('[role="option"]')
-        [focused]?.scrollIntoView({ block: 'nearest' });
+      scrollToFocused();
     } else if (event.key.length === 1) {
       const match = options.findIndex(
         (option) =>
@@ -86,6 +99,7 @@
       if (match >= 0) {
         if (!open) show();
         focused = match;
+        scrollToFocused();
       }
     }
   }
@@ -100,7 +114,7 @@
   aria-haspopup="listbox"
   aria-expanded={open}
   aria-controls={id}
-  aria-activedescendant={open ? `${id}-${focused}` : undefined}
+  aria-activedescendant={open && focused >= 0 ? `${id}-${focused}` : undefined}
   {disabled}
   onclick={() => (open ? menu.hidePopover() : show())}
   onkeydown={keydown}
@@ -115,7 +129,9 @@
   popover="auto"
   class="map-select-menu"
   role="listbox"
+  tabindex="-1"
   aria-label={label}
+  onkeydown={keydown}
   ontoggle={(event) => {
     open = event.newState === 'open';
   }}

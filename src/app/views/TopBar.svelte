@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoadingSkeleton from '../../lib/LoadingSkeleton.svelte';
   import brandLogo from '../../assets/contact-history.png';
   import QuickSearchFilters from './QuickSearchFilters.svelte';
 
@@ -179,7 +180,11 @@
 
   <!-- Topbar Actions & Window Controls -->
   <div class="topbar-right">
-    {#if app.captures.length > 0 && app.capture}
+    {#if app.initializing || app.loadingSnapshots}
+      <div class="snapshot-loading">
+        <LoadingSkeleton variant="control" label="Loading snapshots" />
+      </div>
+    {:else if app.captures.length > 0 && app.capture}
       {@const isArchived = app.capture.sequence !== app.captures[0]?.sequence}
       <div class="snapshot-dropdown-container">
         <button
@@ -277,8 +282,16 @@
     {#if app.selected}
       <button
         class="account-avatar-btn"
+        id="account-menu-trigger"
         aria-expanded={app.showAccountMenu}
-        aria-haspopup="true"
+        aria-haspopup="menu"
+        aria-controls={app.showAccountMenu ? 'account-menu' : undefined}
+        onkeydown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          app.showSnapshotDropdown = false;
+          app.showAccountMenu = true;
+        }}
         data-tooltip={app.accountProfile?.name
           ? `${app.accountProfile.name} (${app.selected.email})`
           : app.selected.email}
@@ -340,3 +353,9 @@
     </div>
   </div>
 </header>
+
+<style>
+  .snapshot-loading {
+    width: clamp(120px, 20vw, 240px);
+  }
+</style>

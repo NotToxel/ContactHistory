@@ -41,7 +41,7 @@ export function clusterPortraitLayout(count: number, style: GroupStyle) {
       style === 'number' ? 0 : style === 'single' ? 1 : style === 'combined' ? 4 : 3,
       count,
     ),
-    badge: style === 'single' ? `+${Math.max(0, count - 1)}` : String(count),
+    badge: style === 'single' ? (count > 1 ? `+${count - 1}` : '') : String(count),
   };
 }
 export type MapFilters = {
@@ -77,9 +77,17 @@ export function isSameAddressGroup(rows: MapAddress[]): boolean {
 }
 export function isSameLocationGroup(rows: MapAddress[]): boolean {
   const point = rows[0]?.location;
-  return !!point && rows.every((row) =>
-    row.location?.latitude === point.latitude && row.location?.longitude === point.longitude,
-  ) && new Set(rows.map((row) => row.resource_name)).size > 1;
+  return (
+    !!point &&
+    rows.every((row) =>
+      row.location?.latitude === point.latitude && row.location?.longitude === point.longitude,
+    ) &&
+    rows.some((row) =>
+      row.resource_name !== rows[0].resource_name ||
+      row.address_type !== rows[0].address_type ||
+      row.address_key !== rows[0].address_key,
+    )
+  );
 }
 export const mapApi = {
   snapshots: (accountId: string) => invoke<Capture[]>('map_snapshots', { accountId }),
@@ -153,13 +161,26 @@ export const mapPalette = [
   '#a142f4',
   '#d93068',
   '#0097a7',
-  '#b06000',
-  '#5e63d9',
-  '#188038',
-  '#c5221f',
+  '#d5a600',
+  '#6264d9',
+  '#167447',
+  '#d93629',
   '#9334a8',
-  '#007b83',
+  '#126678',
+  '#a15134',
+  '#8e9c27',
+  '#df70ad',
+  '#498acc',
+  '#74767f',
+  '#d28962',
+  '#49976b',
+  '#46559e',
+  '#a76f26',
+  '#bf477a',
+  '#39a8ab',
+  '#8866b5',
 ];
+export const labelPaletteVersion = 2;
 export function labelColour(id: string): string {
   let hash = 0;
   for (const character of id) hash = (Math.imul(hash, 31) + character.charCodeAt(0)) >>> 0;
@@ -209,7 +230,7 @@ export function assignLabelColours(
     ...new Set([
       ...mapPalette,
       ...Array.from({ length: 720 }, (_, index) =>
-        hslHex((index * 137.508) % 360, 0.72, [0.44, 0.56, 0.66][index % 3]),
+        hslHex((index * 137.508) % 360, 0.62, [0.41, 0.53, 0.62][index % 3]),
       ),
     ]),
   ];
@@ -232,14 +253,18 @@ export function assignLabelColours(
       continue;
     }
     let best = -1;
+    const candidateCount = mapPalette.some((colour) => !used.has(colour))
+      ? mapPalette.length
+      : candidates.length;
     candidates.forEach((candidate, index) => {
+      if (index >= candidateCount || used.has(candidate)) return;
       const score =
         distances[index] + (neighbour ? colourDistance(vectors[index], neighbour) * 0.18 : 0);
       const bestScore =
         best < 0
           ? -1
           : distances[best] + (neighbour ? colourDistance(vectors[best], neighbour) * 0.18 : 0);
-      if (!used.has(candidate) && (best < 0 || score > bestScore)) best = index;
+      if (best < 0 || score > bestScore) best = index;
     });
     const colour =
       best >= 0
@@ -309,8 +334,8 @@ export function regenerationAddresses(rows: MapAddress[], includeManual = false)
   });
 }
 
-// Only connect unique same-type addresses. Multiple homes/workplaces cannot be
-// reliably paired from ordering, which Google does not guarantee.
+// Match within a person's address type. Keep unchanged entries out of the
+// comparison and leave multiple unmatched addresses unpaired.
 export function addressMovements(
   before: MapAddress[],
   after: MapAddress[],
@@ -319,7 +344,9 @@ export function addressMovements(
     const map = new Map<string, MapAddress[]>();
     for (const row of rows) {
       const key = `${row.resource_name}\u0000${row.address_type}`;
-      map.set(key, [...(map.get(key) ?? []), row]);
+      const group = map.get(key);
+      if (group) group.push(row);
+      else map.set(key, [row]);
     }
     return map;
   };
@@ -328,38 +355,50 @@ export function addressMovements(
   const result: { before: MapAddress; after: MapAddress }[] = [];
   for (const [key, rows] of current) {
     const prior = old.get(key);
-    if (prior?.length === 1 && rows.length === 1 && prior[0].address_key !== rows[0].address_key)
-      result.push({ before: prior[0], after: rows[0] });
+    if (!prior) continue;
+    const priorKeys = new Set(prior.map((row) => row.address_key));
+    const currentKeys = new Set(rows.map((row) => row.address_key));
+    const removed = prior.filter((row) => !currentKeys.has(row.address_key));
+    const added = rows.filter((row) => !priorKeys.has(row.address_key));
+    if (removed.length === 1 && added.length === 1) {
+      result.push({ before: removed[0], after: added[0] });
+    }
   }
   return result;
 }
 
 export type AddressMovement = { before: MapAddress; after: MapAddress };
+export type ObservedAddressMovement = AddressMovement & Pick<AddressObservation, 'sequence' | 'committed_at'>;
 
 // Build trails from observations, never from the last position drawn on the map.
 // Keep gaps and ambiguous address pairs intact instead of guessing a connection.
-export function movementTrails(
-  before: MapAddress[],
-  after: MapAddress[],
+export function contactAddressMovements(
   history: AddressObservation[],
-  selected: MapAddress | undefined,
+  selected: MapAddress,
   sequence: number,
-): AddressMovement[] {
-  if (!selected) return addressMovements(before, after);
+): ObservedAddressMovement[] {
   const observations = history
     .filter((item) => item.sequence <= sequence)
-    .sort((a, b) => a.sequence - b.sequence);
-  const result: AddressMovement[] = [];
-  for (let index = 1; index < observations.length; index++) {
-    result.push(
-      ...addressMovements(observations[index - 1].addresses, observations[index].addresses).filter(
-        (move) =>
-          move.after.resource_name === selected.resource_name &&
-          move.after.address_type === selected.address_type,
+    .sort((a, b) => a.sequence - b.sequence)
+    .map((observation) => ({
+      ...observation,
+      addresses: observation.addresses.filter(
+        (row) =>
+          row.resource_name === selected.resource_name && row.address_type === selected.address_type,
       ),
-    );
+    }));
+  const repeatedType = observations.some(({ addresses }) => addresses.length > 1);
+  const result: ObservedAddressMovement[] = [];
+  let addressKey = selected.address_key;
+  for (let index = observations.length - 1; index > 0; index--) {
+    const { addresses, sequence, committed_at } = observations[index];
+    if (repeatedType && !addresses.some((row) => row.address_key === addressKey)) break;
+    const [move] = addressMovements(observations[index - 1].addresses, addresses);
+    if (!move || (repeatedType && move.after.address_key !== addressKey)) continue;
+    result.push({ ...move, sequence, committed_at });
+    addressKey = move.before.address_key;
   }
-  return result;
+  return result.reverse();
 }
 
 export function movementPath(move: AddressMovement): [number, number][] | null {

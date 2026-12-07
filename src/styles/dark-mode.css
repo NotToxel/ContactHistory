@@ -79,7 +79,6 @@
 :root[data-theme='dark'] .selection-dropdown-menu {
   background-color: var(--surface-base);
   border-color: var(--google-border);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
 }
 
 :root[data-theme='dark'] .avatar-select-container .contact-select-checkbox {

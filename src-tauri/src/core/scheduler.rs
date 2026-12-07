@@ -1,5 +1,5 @@
 use crate::core::{
-    capture, google,
+    capture, google, health,
     storage::{Account, Store},
 };
 use anyhow::Result;
@@ -51,17 +51,17 @@ impl Default for ScheduleConfig {
 }
 
 pub fn load_config(store: &Store) -> ScheduleConfig {
-    let path = store.root.join("schedule-config.json");
-    let mut config = if path.exists() {
-        std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<ScheduleConfig>(&bytes).ok())
-            .unwrap_or_default()
-    } else {
-        ScheduleConfig::default()
-    };
+    let mut config = read_config(store);
     config.is_installed = installed();
     config
+}
+
+fn read_config(store: &Store) -> ScheduleConfig {
+    let path = store.root.join("schedule-config.json");
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 pub fn save_config(store: &Store, config: &ScheduleConfig) -> Result<()> {
@@ -72,11 +72,8 @@ pub fn save_config(store: &Store, config: &ScheduleConfig) -> Result<()> {
 }
 
 pub fn status(store: &Store, account: &Account) -> Result<DueStatus> {
-    let db = store.open_db(&account.id)?;
-    store.verify(account, &db)?;
-    let last: Option<String> =
-        db.query_row("SELECT MAX(committed_at) FROM captures", [], |r| r.get(0))?;
-    let config = load_config(store);
+    let last = health::account_health(store, account)?.last_successful_check;
+    let config = read_config(store);
     let interval = if config.interval_days > 0 {
         config.interval_days as i64
     } else {
@@ -131,19 +128,37 @@ fn task_run() -> Result<String> {
 }
 
 #[cfg(windows)]
-fn create_task(name: &str, schedule: &str, start: Option<&str>, days: Option<&str>) -> Result<()> {
+fn create_daily_task(time: &str) -> Result<()> {
     let run = task_run()?;
-    let mut command = scheduler_command();
-    command.args([
-        "/create", "/tn", name, "/tr", &run, "/sc", schedule, "/it", "/f",
-    ]);
-    if let Some(time) = start {
-        command.args(["/st", time]);
-    }
-    if let Some(d) = days {
-        command.args(["/d", d]);
-    }
-    let output = command.output()?;
+    let output = scheduler_command()
+        .args(["/create", "/tn", TASK_DAILY, "/tr", &run, "/sc", "daily", "/it", "/f", "/st", time])
+        .output()?;
+    check_registration(output)
+}
+
+#[cfg(windows)]
+fn create_logon_task() -> Result<()> {
+    // schtasks /sc onlogon registers a trigger for any user and can require
+    // elevation. Scope both the trigger and the interactive principal to this user.
+    let mut command = Command::new("powershell.exe");
+    command.creation_flags(0x0800_0000);
+    let output = command
+        .env("CONTACT_HISTORY_TASK_EXE", std::env::current_exe()?)
+        .env("CONTACT_HISTORY_TASK_NAME", TASK_LOGON)
+        .args(["-NoProfile", "-NonInteractive", "-Command", r#"
+            $ErrorActionPreference = 'Stop'
+            $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+            $action = New-ScheduledTaskAction -Execute $env:CONTACT_HISTORY_TASK_EXE -Argument 'capture --due'
+            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+            Register-ScheduledTask -TaskName $env:CONTACT_HISTORY_TASK_NAME -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+        "#])
+        .output()?;
+    check_registration(output)
+}
+
+#[cfg(windows)]
+fn check_registration(output: std::process::Output) -> Result<()> {
     if !output.status.success() {
         anyhow::bail!(
             "Task Scheduler registration failed: {}",
@@ -173,10 +188,10 @@ pub fn apply_schedule(store: &Store, config: &ScheduleConfig) -> Result<()> {
             } else {
                 config.time_of_day.trim()
             };
-            create_task(TASK_DAILY, "daily", Some(time), None)?;
+            create_daily_task(time)?;
         }
         if config.run_at_logon {
-            create_task(TASK_LOGON, "onlogon", None, None)?;
+            create_logon_task()?;
         }
     }
     Ok(())
@@ -193,10 +208,10 @@ pub fn install() -> Result<()> {
         ..Default::default()
     };
     if config.run_daily {
-        create_task(TASK_DAILY, "daily", Some(&config.time_of_day), None)?;
+        create_daily_task(&config.time_of_day)?;
     }
     if config.run_at_logon {
-        create_task(TASK_LOGON, "onlogon", None, None)?;
+        create_logon_task()?;
     }
     Ok(())
 }
@@ -235,4 +250,39 @@ pub fn installed() -> bool {
 #[cfg(not(windows))]
 pub fn installed() -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_successful_google_checks_reset_the_capture_interval() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().to_path_buf()).unwrap();
+        let account = store.add_account("scheduled-test", "schedule@example.test").unwrap();
+        let db = store.open_db(&account.id).unwrap();
+        let now = Utc::now();
+        let old = (now - Duration::days(8)).to_rfc3339();
+        let recent = (now - Duration::days(1)).to_rfc3339();
+        let record = |id: &str, trigger: &str, result: &str, time: &str| {
+            db.execute(
+                "INSERT INTO capture_runs(id,trigger,started_at,ended_at,result,coverage)
+                 VALUES(?1,?2,?4,?4,?3,'test')",
+                rusqlite::params![id, trigger, result, time],
+            ).unwrap();
+        };
+
+        assert!(status(&store, &account).unwrap().due);
+        record("old-check", "manual", "success", &old);
+        record("failed-check", "due", "failed", &recent);
+        record("imported-data", "import", "success", &recent);
+        assert!(status(&store, &account).unwrap().due);
+
+        // A successful check can complete without inserting a changed snapshot.
+        record("unchanged-check", "due", "success", &recent);
+        let due = status(&store, &account).unwrap();
+        assert!(!due.due);
+        assert_eq!(due.next_due_at, Some((now + Duration::days(6)).to_rfc3339()));
+    }
 }

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LoadingSkeleton from '../../lib/LoadingSkeleton.svelte';
+  import CustomSelect from '../../lib/CustomSelect.svelte';
   import { api } from '../../lib/ipc';
   import { save } from '@tauri-apps/plugin-dialog';
   import { tick, untrack } from 'svelte';
@@ -209,11 +211,8 @@
 <section class="photo-machine" aria-label="Photo time machine" use:ownNavigation>
   <div class="photo-machine-body">
     {#if loading}
-      <div class="photo-machine-message" role="status">
-        <span class="material-symbols-outlined" aria-hidden="true">photo_library</span>
-        <h3>Loading photo history…</h3>
-        <p>Finding photos in your local archive.</p>
-      </div>
+      <LoadingSkeleton variant="photo" label="Loading photo history" />
+      <LoadingSkeleton variant="labels" label="Loading photo timeline" rows={1} />
     {:else if error}
       <div class="photo-machine-message" role="alert">
         <span class="material-symbols-outlined" aria-hidden="true">image_not_supported</span>
@@ -233,18 +232,20 @@
     {:else}
       <div class="photo-machine-options">
         <div class="photo-machine-filters">
-          <label class="photo-machine-source">
-            <span class="material-symbols-outlined" aria-hidden="true">filter_list</span>
-            <select aria-label="Photo source" bind:value={source} onchange={changeFilter}>
-              <option value="all">All sources</option>
-              <option value="contact">Contact photos</option>
-              <option value="profile">Google profile photos</option>
-              <option value="other">Other photos</option>
-            </select>
-            <span class="material-symbols-outlined photo-machine-select-arrow" aria-hidden="true"
-              >expand_more</span
-            >
-          </label>
+          <div class="photo-machine-source">
+            <CustomSelect
+              compact
+              ariaLabel="Photo source"
+              bind:value={source}
+              onchange={changeFilter}
+              options={[
+                { value: 'all', label: 'All sources', icon: 'filter_list' },
+                { value: 'contact', label: 'Contact photos', icon: 'filter_list' },
+                { value: 'profile', label: 'Google profile photos', icon: 'filter_list' },
+                { value: 'other', label: 'Other photos', icon: 'filter_list' },
+              ]}
+            />
+          </div>
           <label class="photo-machine-gap-chip" class:active={showGaps}>
             <input type="checkbox" bind:checked={showGaps} onchange={changeFilter} />
             <span class="material-symbols-outlined" aria-hidden="true"
@@ -342,9 +343,10 @@
               {previous ? 'Selected' : photoHistoryLabel(selected)} · {date(selected.first_seen)}
             </figcaption>
           </figure>
-          {#if originalLoading}<span class="photo-machine-loading" role="status"
-              >Loading original…</span
-            >{/if}
+          {#if originalLoading}<span class="photo-machine-loading" role="status">
+              <span class="material-symbols-outlined spin" aria-hidden="true">progress_activity</span>
+              Loading original…
+            </span>{/if}
         </div>
         {#if originalError}<p class="photo-machine-error" role="alert">
             {originalError} The archived preview may still be shown.

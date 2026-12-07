@@ -110,7 +110,9 @@
   padding: 10px 12px;
 }
 .btn-primary,
-.btn-secondary,
+.btn-secondary {
+  min-height: 40px;
+}
 .compare-quick-btn,
 .snapshot-chip {
   border-radius: 8px;
@@ -305,8 +307,8 @@
   overflow: auto;
   background: var(--surface-base);
   padding: 6px;
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(32, 33, 36, 0.18);
+  border-radius: var(--menu-radius);
+  box-shadow: var(--menu-shadow);
 }
 .snapshot-select-options button {
   display: flex;
@@ -316,12 +318,14 @@
   width: 100%;
   padding: 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--menu-item-radius);
   background: transparent;
   text-align: left;
   cursor: pointer;
 }
-.snapshot-select-options button:hover,
+.snapshot-select-options button:hover {
+  background: var(--google-surface-hover);
+}
 .snapshot-select-options button.active {
   background: var(--google-blue-surface);
 }
@@ -438,8 +442,8 @@
 .danger-button {
   background: var(--google-danger);
 }
-.danger-button:hover {
-  background: #b3261e;
+.danger-button:hover:not(:disabled) {
+  background: var(--google-danger-hover);
 }
 .archive-confirm-overlay {
   z-index: 1100;

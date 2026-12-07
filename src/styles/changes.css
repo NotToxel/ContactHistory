@@ -75,19 +75,19 @@
 .stat-chip.added {
   background: var(--success-surface);
   color: var(--success-text);
-  border-color: rgba(19, 115, 51, 0.2);
+  border-color: color-mix(in srgb, var(--success-text) 20%, transparent);
 }
 
 .stat-chip.changed {
   background: var(--google-blue-surface);
   color: var(--google-blue);
-  border-color: rgba(24, 90, 188, 0.2);
+  border-color: color-mix(in srgb, var(--google-blue) 20%, transparent);
 }
 
 .stat-chip.removed {
   background: var(--google-danger-surface);
   color: var(--google-danger);
-  border-color: rgba(179, 38, 30, 0.2);
+  border-color: color-mix(in srgb, var(--google-danger) 20%, transparent);
 }
 
 .stat-chip strong {

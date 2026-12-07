@@ -201,10 +201,8 @@
     background-color: var(--surface-base, #ffffff);
     color: var(--google-text, #202124);
     border: 1px solid var(--google-border, #dadce0);
-    border-radius: 12px;
-    box-shadow:
-      0 8px 28px rgba(0, 0, 0, 0.18),
-      0 2px 6px rgba(0, 0, 0, 0.08);
+    border-radius: var(--menu-radius);
+    box-shadow: var(--menu-shadow);
     padding: 6px 0;
     user-select: none;
     outline: none;

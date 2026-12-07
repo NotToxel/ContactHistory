@@ -80,6 +80,7 @@ export async function captureNow(
   >,
 ): Promise<void> {
   if (!this.selected || this.busy) return;
+  const account = this.selected;
   this.busy = true;
   this.error = '';
   this.captureProgress = {
@@ -89,12 +90,15 @@ export async function captureNow(
     percent: 5,
   };
   try {
-    const outcome = await api.capture(this.selected.id);
-    await this.selectAccount(this.selected);
+    const outcome = await api.capture(account.id);
+    if (this.selected?.id === account.id) await this.selectAccount(account);
     if (!outcome.is_new) {
       this.toastMessage = `No changes detected. Snapshot #${outcome.capture.sequence} is up to date.`;
     } else {
       this.toastMessage = `Snapshot #${outcome.capture.sequence} captured (${outcome.change_count} changes).`;
+    }
+    if (!outcome.capture.media_complete) {
+      this.toastMessage += ' Some photos could not be downloaded. Check your connection and capture again to collect missing photos.';
     }
     setTimeout(() => {
       this.toastMessage = '';

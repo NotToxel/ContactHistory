@@ -35,7 +35,7 @@ and recover information through exports.
 ## Implementation context
 
 The application uses Tauri 2, Svelte 5, and Rust. Development and verification
-commands use Bun. Windows 10/11 and WebView2 are the documented desktop requirements.
+commands use Bun. The desktop app uses Windows and WebView2.
 
 This document records existing product facts from `README.md` and the implemented
 Archive Search workflow documented in `docs/ARCHIVE_SEARCH.md`. Visual guidance
